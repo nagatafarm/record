@@ -187,7 +187,10 @@ var STOCK_APP_TEXT = {
   sortAsc: ' ▲',
   lastInHead: '最終入庫 ',
   thresholdHead: '目安 ',
-  thresholdNote: '「目安」は要発注の目安。残りが目安以下になると要発注です'
+  thresholdNote: '「目安」は要発注の目安。残りが目安以下になると要発注です',
+  // T66 要発注で在庫上限数のある品目の、数の下の小さな字（発注 7）と、それが出るときの一言
+  qtyHead: '発注 ',
+  qtyNote: '「発注」は頼む数（在庫上限数 − 今の数）'
 };
 
 /** まとめての記録で一度に送れる品目の上限。 */
@@ -532,6 +535,12 @@ function stockPendingLine(row, unit, move) {
   } catch (err) {
     return '';
   }
+}
+
+/** T66 発注の数（stockList の品目の orderQty）を出すか。要発注で、orderQty が 1〜99999 の整数のときだけ true。 */
+function stockHasQty(entry) {
+  return stockIsObject_(entry) && entry.order === true && typeof entry.orderQty === 'number' && Number.isInteger(entry.orderQty) &&
+    entry.orderQty >= 1 && entry.orderQty <= 99999;
 }
 
 /**
@@ -910,6 +919,16 @@ function stockAppStart(root, config, idToken, mode) {
       guide.style.lineHeight = '1.3';
       guide.style.fontVariantNumeric = 'tabular-nums';
       right.appendChild(guide);
+    }
+    // T66 要発注で発注の数（orderQty）が 1〜99999 の整数のときだけ、目安の下に同じ形で「発注 7」
+    if (stockHasQty(entry)) {
+      var qty = el('div', 'order-qty', T.qtyHead + entry.orderQty);
+      qty.style.fontSize = '13px';
+      qty.style.fontWeight = 'normal';
+      qty.style.color = '#4a524a';
+      qty.style.lineHeight = '1.3';
+      qty.style.fontVariantNumeric = 'tabular-nums';
+      right.appendChild(qty);
     }
     right.style.flex = '0 0 auto';
     right.style.textAlign = 'right';
@@ -2912,6 +2931,14 @@ function stockAppStart(root, config, idToken, mode) {
       });
     });
     if (marked) root.appendChild(el('p', 'note', T.thresholdNote));
+    // T66 発注の数が出る品目が1つ以上あるときだけ、その下に一言
+    var qtys = false;
+    data.kinds.forEach(function (k) {
+      k.groups.forEach(function (g) {
+        g.items.forEach(function (e) { if (stockHasQty(e)) qtys = true; });
+      });
+    });
+    if (qtys) root.appendChild(el('p', 'note', T.qtyNote));
     lv = { data: data, text: '', order: false, kinds: Object.create(null), groups: Object.create(null), band: null, filterAll: null, filterOrder: null,
       body: [], anchor: null, fkey: '', fkinds: Object.create(null), fgroups: Object.create(null) };
     lv.wide = stockIsWide();
