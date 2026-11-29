@@ -933,12 +933,22 @@ function stockAppStart(root, config, idToken, mode) {
     return b;
   }
 
+  /** T68 ほかの画面の枠（iframe）の中で開いているか。調べられないときは偽。 */
+  function stockInFrame() {
+    try {
+      return typeof window !== 'undefined' && window.top !== window.self;
+    } catch (e) {
+      return true;
+    }
+  }
+
   function clear(title) {
     reg.view = null;
     while (root.firstChild) root.removeChild(root.firstChild);
     document.title = title;
     if (stockIsWide()) root.style.maxWidth = title === T.titleList || title === T.titleHistory ? '1200px' : '';
-    root.appendChild(el('h1', 'title', title));
+    // T68 なえログの画面にはめ込んで開いたとき（枠の中）は、見出しを出さない（なえログの上の帯のタブで、どの画面かわかる）
+    if (!stockInFrame()) root.appendChild(el('h1', 'title', title));
   }
 
   function showMessage(title, text) {
