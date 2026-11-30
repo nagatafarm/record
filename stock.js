@@ -196,6 +196,8 @@ var STOCK_APP_TEXT = {
   qtyNote: '「発注」は頼む数（在庫上限数 − 今の数）',
   // T69 在庫上限数のない要発注の品目の「発注」（目安を1つ上回る数）が出るときの一言
   qtyFallbackNote: '在庫上限数のない品目の「発注」は、目安を1つ上回る数（目安＋1 − 今の数）',
+  // T70 在庫を見るで、選んでいる種類に当てはまる品目がなく、ほかの種類にはあるときの一言（後ろに種類の名前を「・」でつなぐ）
+  listOtherKinds: 'ほかの種類にあります：',
   // T67 注文書（種類の枠のボタン・注文書の画面）。T69 画面の上の名前は「注文書」（iOS の形のナビゲーションバーの真ん中）
   orderFormOpen: '注文書を作る',
   titleOrderForm: '注文書',
@@ -1038,6 +1040,8 @@ function stockAppStart(root, config, idToken, mode) {
   var reg = { kind: null, rows: [], checks: [], last: Object.create(null), gen: 0, move: '', entries: [], view: null, beeped: null };
   /** 在庫を見るの画面（データ・探す文字・要発注だけ・開いた種類と区分・帯の部品・本文の要素・絞り方と絞った中で閉じた種類と区分）。renderList のたびに作り直す。 */
   var lv = null;
+  /** T70 在庫を見るで選んでいる種類（種類が2つ以上のとき）。読み直し（renderList）のあとも残す。 */
+  var listKindPick = null;
   /** まとめての画面の開いた区分（区分名ごと）と、入力中のまとめを広げているか。resetBatch で閉じる。 */
   var batchFold = Object.create(null);
   var pendingOpen = false;
@@ -3233,6 +3237,16 @@ function stockAppStart(root, config, idToken, mode) {
     lv = { data: data, text: '', order: false, kinds: Object.create(null), groups: Object.create(null), band: null, filterAll: null, filterOrder: null,
       body: [], anchor: null, fkey: '', fkinds: Object.create(null), fgroups: Object.create(null) };
     lv.wide = stockIsWide();
+    // T70 種類が2つ以上なら、入出庫の画面と同じ「種類」の枠（ボタンで1つ選ぶ）を出し、選んだ種類だけを出す（はじめから開いた形）
+    lv.pick = null;
+    if (data.kinds.length >= 2) {
+      var names = data.kinds.map(function (k) { return k.kind; });
+      lv.pick = names.indexOf(listKindPick) >= 0 ? listKindPick
+        : names.indexOf(state.kind) >= 0 ? state.kind : names[0];
+      listKindPick = lv.pick;
+      lv.kinds[lv.pick] = true;
+      root.appendChild(listKindChoices());
+    }
     root.appendChild(listBand());
     var row = el('div', 'action-row result-actions');
     row.appendChild(button(T.openRecord, 'again', function () {
@@ -3243,6 +3257,32 @@ function stockAppStart(root, config, idToken, mode) {
     root.appendChild(row);
     lv.anchor = row;
     renderListBody();
+  }
+
+  /** T70 在庫を見るの「種類」の枠（入出庫の画面と同じ形。押すと、その種類だけを開いた形で出す）。 */
+  function listKindChoices() {
+    var card = el('div', 'card');
+    card.appendChild(el('h2', 'heading', T.kindHeading));
+    var box = el('div', 'choices');
+    var btns = [];
+    lv.data.kinds.forEach(function (k) {
+      var b = choiceButton(k.kind, lv.pick === k.kind, function () {
+        if (lv.pick === k.kind) return;
+        lv.pick = k.kind;
+        listKindPick = k.kind;
+        lv.kinds[k.kind] = true;
+        btns.forEach(function (x) {
+          var on = x.k === k.kind;
+          x.b.className = 'choice' + (on ? ' selected' : '');
+          x.b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        renderListBody();
+      });
+      btns.push({ k: k.kind, b: b });
+      box.appendChild(b);
+    });
+    card.appendChild(box);
+    return card;
   }
 
   /** 在庫を見るの上の帯（探す欄・すべて／要発注だけ）。 */
@@ -3292,11 +3332,18 @@ function stockAppStart(root, config, idToken, mode) {
       lv.fgroups = Object.create(null);
     }
     var kinds = stockFilterKinds(lv.data.kinds, lv.text, lv.order);
+    // T70 種類を選んでいるときは、その種類だけ。当てはまる品目がほかの種類にだけあるときは、その種類の名前を一言で
+    var others = [];
+    if (lv.pick !== null) {
+      others = kinds.filter(function (k) { return k.kind !== lv.pick; }).map(function (k) { return k.kind; });
+      kinds = kinds.filter(function (k) { return k.kind === lv.pick; });
+    }
     var add = function (x) {
       root.insertBefore(x, lv.anchor);
       lv.body.push(x);
     };
     if (locked && kinds.length === 0) add(el('p', 'note', hasKey ? T.searchNone : T.orderOnlyNone));
+    if (locked && kinds.length === 0 && others.length >= 1) add(el('p', 'note', T.listOtherKinds + others.join('・')));
     kinds.forEach(function (k) { add(listKindCard(k, locked)); });
   }
 
