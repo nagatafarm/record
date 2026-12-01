@@ -3157,6 +3157,20 @@ function recordFormMapUrl_(settings) {
   return url + RECORD_FORM_MAP_KEY_PARAM_ + encodeURIComponent(key);
 }
 
+/**
+ * T74 mapUrl の応答（確かめが済んだ後）。地図の鍵（スクリプト プロパティ）から作った URL がそろっていれば
+ * { result: 'ok', name, mapUrl }、そろっていなければ { result: 'ok', name }（form の map: true と同じ規則。画面は「地図の準備ができていません」）。
+ * name は地図の「現場の声」のボタンに付ける名前（form の name と同じ決め方。「メンバー」シートは読まない）。
+ */
+function recordFormMapOnly_(name, deps) {
+  var res = { result: 'ok', name: name };
+  if (typeof deps.getMapSettings === 'function') {
+    var mapUrl = recordFormMapUrl_(deps.getMapSettings());
+    if (mapUrl !== null) res.mapUrl = mapUrl;
+  }
+  return res;
+}
+
 /** §0.4 手順 1 要求の形を確かめる。正しければ要求のオブジェクト、そうでなければ null。 */
 function recordFormParseRequest_(e) {
   if (!e || !e.postData) return null;
@@ -3171,7 +3185,7 @@ function recordFormParseRequest_(e) {
   if (!req || typeof req !== 'object' || Array.isArray(req)) return null;
   if (req.action !== 'form' && req.action !== 'record' && req.action !== 'mine' && req.action !== 'cancel' &&
       req.action !== 'request' && req.action !== 'requestMine' && req.action !== 'requestCancel' &&
-      req.action !== 'member') return null;
+      req.action !== 'member' && req.action !== 'mapUrl') return null;
   if (!recordFormIsText_(req.idToken, 1, RECORD_FORM_MAX_ID_TOKEN_LENGTH_)) return null;
   // T34 §0.3 form の地図の URL の印（任意のキー。true だけ。ほかのアクションでは見ない）
   if (req.action === 'form' && req.map !== undefined && req.map !== true) return null;
@@ -3540,6 +3554,8 @@ function recordFormSteps_(req, deps, lib) {
   if (typeof m.displayName === 'string' && m.displayName.trim() !== '') name = m.displayName;
   else if (typeof v.name === 'string' && v.name.trim() !== '') name = v.name;
   else name = v.userId;
+  // T74 mapUrl：地図の URL だけを返す（確かめの手順は form と同じ。ここから先のシート・Supabase は読まない）
+  if (req.action === 'mapUrl') return recordFormMapOnly_(name, deps);
   // T56 §0.3・§0.4 「メンバー」シートは1回の受付で最大1回だけ読む（写しの getMemberValues が値・例外を覚える）
   deps = recordFormWhoDeps_(deps);
   if (req.action === 'record' || req.action === 'request' || req.action === 'cancel' || req.action === 'requestCancel') {

@@ -5,6 +5,7 @@
  * T67 注文書の画面のチェック（checkbox）はキーボードを出さない。文をコピーの予備の textarea は readonly で、コピーの間だけ画面の外に置いてすぐ消す。
  * T69 注文書の画面のチェックは丸い印の button（role=checkbox）、数量は stepper（− ＋ の button）で変えるのが主で、どちらもキーボードを出さない。
  * 数量の欄（数の入力欄）は残し、押したときだけ数字のキーボードで直接入れられる。
+ * T75 注文書の画面の「品目を足す」の欄は、品目名で探す欄の1つ（押したときだけ文字のキーボード）。
  * 入庫出庫の画面には、品目名で探す欄と、カメラで JAN コード（13けたのバーコード）を読む機能（JAN の切り替えの定数が真のときだけ）を置く。
  * バーコードを読むライブラリ（ZXing）は、JAN の切り替えの定数が真のときだけ、初めて読むときに1回だけ、版を固定し SRI を付けて読む（このフォルダーに置かない）。
  * グループには何も送らない。読み込んだだけでは何もしない（app.js が stockAppStart を呼ぶ）。
@@ -192,12 +193,9 @@ var STOCK_APP_TEXT = {
   sortAsc: ' ▲',
   lastInHead: '最終入庫 ',
   thresholdHead: '目安 ',
-  thresholdNote: '「目安」は要発注の目安。残りが目安以下になると要発注です',
-  // T66 要発注で在庫上限数のある品目の、数の下の小さな字（発注 7）と、それが出るときの一言
+  // T66 要発注で在庫上限数のある品目の、数の下の小さな字（発注 7）
+  // T75 在庫を見るの上の説明の一言（「目安」「発注」「在庫上限数のない品目の発注」の3つ）はなくした
   qtyHead: '発注 ',
-  qtyNote: '「発注」は頼む数（在庫上限数 − 今の数）',
-  // T69 在庫上限数のない要発注の品目の「発注」（目安を1つ上回る数）が出るときの一言
-  qtyFallbackNote: '在庫上限数のない品目の「発注」は、目安を1つ上回る数（目安＋1 − 今の数）',
   // T70 在庫を見るで、選んでいる種類に当てはまる品目がなく、ほかの種類にはあるときの一言（後ろに種類の名前を「・」でつなぐ）
   listOtherKinds: 'ほかの種類にあります：',
   // T67 注文書（種類の枠のボタン・注文書の画面）。T69 画面の上の名前は「注文書」（iOS の形のナビゲーションバーの真ん中）
@@ -238,6 +236,16 @@ var STOCK_APP_TEXT = {
   orderFormCopied: 'コピーしました',
   orderFormCopyFailed: 'コピーできませんでした。下の文を長押しして選び、コピーしてください',
   orderFormNone: '注文書に載る品目がありません',
+  // T75 注文書の画面で、要発注でない品目も探して足す（見出し・探す欄・下の一言・結果・足した行の小さな字）
+  orderFormAddSection: '品目を足す',
+  orderFormAddPlaceholder: '品目名の一部で探す',
+  orderFormAddLabel: '注文書に足す品目を探す',
+  orderFormAddNote: '要発注でない品目も、名前の一部（ひらがな・カタカナどちらでも）で探して注文書に足せます。足した品目の数は 1 から',
+  orderFormAddNone: 'この種類で、注文書にまだない品目は見つかりません',
+  orderFormAddStockHead: '残 ',
+  orderFormAddHitLabelTail: 'を注文書に足す',
+  orderFormAddedRow: '足した品目',
+  orderFormAddedSep: '・',
   orderFormPrintFailed: 'この画面からは印刷できません。パソコンのなえログから開いてください'
 };
 
@@ -714,6 +722,13 @@ var STOCK_ORDER_SCREEN_CSS = [
   '.of-step:disabled{color:#c7c7cc;opacity:1}',
   '.of-step-sep{width:1px;height:18px;background:#c7c7cc}',
   '.of-item .of-err{margin:0 16px 8px 52px;font-size:13px}',
+  // T75 品目を足す（iOS の探す欄の形の欄と、押すと足す結果の行。右に緑の丸い ＋）
+  '.of-add-input{display:block;box-sizing:border-box;width:calc(100% - 24px);height:44px;margin:10px 12px;padding:0 12px;border:none;border-radius:10px;background:#eeeef0;color:#000;font-size:17px;font-family:inherit}',
+  '.of-add-input:focus{outline:2px solid #4f9363;outline-offset:0}',
+  '.of-add-hit{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 14px 6px 16px;background:none;border:none;border-top:0.5px solid rgba(60,60,67,0.29);border-radius:0;color:#000;font-size:17px;text-align:left}',
+  '.of-add-hit:active{background:#e5e5ea}',
+  '.of-add-plus{flex:0 0 28px;width:28px;height:28px;border-radius:50%;background:#2f6b3a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1}',
+  '.of-add-none{margin:0;padding:10px 16px 12px;border-top:0.5px solid rgba(60,60,67,0.29);font-size:15px;color:#6d6d72}',
   '#app>.stock-order-sheet{width:210mm;min-height:297mm;margin:0 auto;padding:15mm;border:none;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,0.18);font-size:11pt}',
   '#app>.stock-order-sheet .of-title{font-size:22pt}',
   '#app>.stock-order-sheet .of-to{font-size:14pt}',
@@ -778,6 +793,47 @@ function stockOrderStep(text, delta) {
   var n = stockOrderQty(text);
   if (n === null) return '1';
   return String(Math.min(9999, Math.max(1, n + delta)));
+}
+
+/** T75 注文書の画面の「品目を足す」で出す品目の上限。 */
+var STOCK_ORDER_ADD_MAX = 10;
+
+/**
+ * T75 注文書に足せる品目を探す。kind（stockList の kinds の1つ）の品目のうち、名前のキー（stockSearchKey。在庫を見るの探すと同じ決まり）が
+ * text のキーを含み、have（注文書にもうある品目名の配列）にない品目を、表とシートの順に返す。要発注かどうかは問わない。
+ * → { hits: [{ item, stock, code }], more }（stock は数。数でなければ null。code は stockOrderCode）。more は limit を超えた数。
+ * キーが空なら何も返さない。形の違う要素は飛ばす。入力を変えない。例外を投げない。
+ */
+function stockOrderAddHits(kind, text, have, limit) {
+  var out = { hits: [], more: 0 };
+  try {
+    var key = stockSearchKey(text);
+    if (key === '' || !stockIsObject_(kind) || !Array.isArray(kind.groups)) return out;
+    var max = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 ? limit : STOCK_ORDER_ADD_MAX;
+    var skip = Object.create(null);
+    if (Array.isArray(have)) have.forEach(function (x) { if (typeof x === 'string') skip[x] = true; });
+    kind.groups.forEach(function (g) {
+      if (!stockIsObject_(g) || !Array.isArray(g.items)) return;
+      g.items.forEach(function (e) {
+        if (!stockIsObject_(e) || typeof e.item !== 'string' || e.item.length < 1 || skip[e.item] === true) return;
+        if (stockSearchKey(e.item).indexOf(key) < 0) return;
+        skip[e.item] = true;
+        if (out.hits.length < max) out.hits.push({ item: e.item, stock: typeof e.stock === 'number' && isFinite(e.stock) ? e.stock : null, code: stockOrderCode(e.code) });
+        else out.more++;
+      });
+    });
+    return out;
+  } catch (err) {
+    return { hits: [], more: 0 };
+  }
+}
+
+/**
+ * T75 注文書に足した品目の行の始め（stockOrderRows の行と同じ形）。数は 1（要発注でない品目には発注の数がないため）、by は 'added'。
+ * hit は stockOrderAddHits の hits の1つ。→ { item, text, by, code, stock }
+ */
+function stockOrderAddRow(hit) {
+  return { item: hit.item, text: '1', by: 'added', code: stockOrderCode(hit.code), stock: typeof hit.stock === 'number' ? hit.stock : null };
 }
 
 /**
@@ -3233,32 +3289,7 @@ function stockAppStart(root, config, idToken, mode) {
     });
     if (orders >= 1) root.appendChild(el('p', 'status error', T.orderCountHead + orders + T.orderCountTail));
     else root.appendChild(el('p', 'note', T.orderCountHead + T.orderCountNone));
-    // T61 §0.7 目安の行が出る品目が1つ以上あるときだけ、要発注の行の直後に一言
-    var marked = false;
-    data.kinds.forEach(function (k) {
-      k.groups.forEach(function (g) {
-        g.items.forEach(function (e) {
-          var t = e.threshold;
-          if (typeof e.stock === 'number' && typeof t === 'number' && Number.isInteger(t) && t >= 0 && t <= 99999) marked = true;
-        });
-      });
-    });
-    if (marked) root.appendChild(el('p', 'note', T.thresholdNote));
-    // T66 発注の数が出る品目が1つ以上あるときだけ、その下に一言
-    var qtys = false;
-    var fallbacks = false;
-    data.kinds.forEach(function (k) {
-      k.groups.forEach(function (g) {
-        g.items.forEach(function (e) {
-          if (stockHasQty(e)) qtys = true;
-          var q = stockQtyOf(e);
-          if (q !== null && q.by === 'threshold') fallbacks = true;
-        });
-      });
-    });
-    if (qtys) root.appendChild(el('p', 'note', T.qtyNote));
-    // T69 目安から発注の数を出した品目が1つ以上あるときだけ、その下に一言
-    if (fallbacks) root.appendChild(el('p', 'note', T.qtyFallbackNote));
+    // T75 要発注の行の下の説明の一言（T61 目安・T66 発注・T69 上限のない品目の発注）は出さない（品目の行の「目安 n」「発注 n」はそのまま）
     lv = { data: data, text: '', order: false, kinds: Object.create(null), groups: Object.create(null), band: null, kindSelect: null, showSelect: null,
       body: [], anchor: null, fkey: '', fkinds: Object.create(null), fgroups: Object.create(null) };
     lv.wide = stockIsWide();
@@ -3576,7 +3607,9 @@ function stockAppStart(root, config, idToken, mode) {
    * T69 画面の形（STOCK_ORDER_SCREEN_CSS）と印刷の形（STOCK_ORDER_FORM_CSS）を、1つの style 要素で head に足す（戻るで外す）。
    */
   function openOrderForm(kind) {
-    ov = { kind: kind.kind, unit: kind.unit, back: lv, picked: [], sheet: null, count: null, bar: null, msg: null, pre: null, style: null, foot: null };
+    // T75 src は種類のデータ（品目を足すで探す）。足した品目は ov.rows に足す（戻ると捨てる。数の手直しと同じく覚えない）
+    ov = { kind: kind.kind, unit: kind.unit, back: lv, picked: [], sheet: null, count: null, bar: null, msg: null, pre: null, style: null, foot: null,
+      src: kind, group: null, codeNote: null, addHead: null, addText: '' };
     ov.rows = stockOrderRows(kind).map(function (r) {
       return { item: r.item, text: r.text, start: r.text, by: r.by, code: r.code, checked: stockOrderQty(r.text) !== null };
     });
@@ -3618,11 +3651,17 @@ function stockAppStart(root, config, idToken, mode) {
     var group = el('div', 'of-group');
     ov.rows.forEach(function (r) { group.appendChild(orderFormLine(r)); });
     root.appendChild(group);
+    ov.group = group;
     var fallback = ov.rows.some(function (r) { return r.by === 'threshold'; });
     root.appendChild(el('p', 'of-sec-foot', fallback ? T.orderFormFooterFallback : T.orderFormFooterCap));
     // T69 注文コードのある品目があるときだけ、モノタロウでの入れ方の一言（モノタロウの URL は書かない）
     ov.withCode = ov.rows.some(function (r) { return r.code !== ''; });
-    if (ov.withCode) root.appendChild(el('p', 'of-sec-foot', T.orderFormCodeNote));
+    if (ov.withCode) {
+      ov.codeNote = el('p', 'of-sec-foot', T.orderFormCodeNote);
+      root.appendChild(ov.codeNote);
+    }
+    // T75 品目を足す（要発注でない品目も、その種類の中から名前の一部で探して足す）
+    orderAddSection();
     // 注文書のプレビュー（見本は updateOrderSheet が ov.foot の前に入れる）
     root.appendChild(el('p', 'of-sec-head', T.orderFormPreviewSection));
     ov.foot = el('p', 'of-sec-foot', T.orderFormPrintHint);
@@ -3683,6 +3722,8 @@ function stockAppStart(root, config, idToken, mode) {
       sub = el('span', 'of-sub', T.orderFormFallbackRow);
       text.appendChild(sub);
     }
+    // T75 足した品目は、品目名の下に小さく「足した品目・残 9本」（数を変えても消さない）
+    if (r.by === 'added') text.appendChild(el('span', 'of-sub of-added', orderAddedSub(r)));
     check.appendChild(text);
     // 数量の欄（キーボードを出す要素。数の入力欄と同じ数字のキーボード。数は stepper で変えるのが主で、欄を押すと直接入れられる）
     var qty = el('div', 'of-qty');
@@ -3737,6 +3778,82 @@ function stockAppStart(root, config, idToken, mode) {
     line.appendChild(errorArea);
     refresh();
     return line;
+  }
+
+  /** T75 足した品目の行の小さな字（足した品目・残 n単位。残りの数がなければ「足した品目」だけ）。 */
+  function orderAddedSub(r) {
+    return typeof r.stock === 'number' ? T.orderFormAddedRow + T.orderFormAddedSep + T.orderFormAddStockHead + r.stock + ov.unit : T.orderFormAddedRow;
+  }
+
+  /**
+   * T75 注文書の画面の「品目を足す」のかたまり（見出し・探す欄・結果・下の一言）。注文する品目のかたまりの下、プレビューの上に置く。
+   * 探すのはこの種類の品目のうち、注文書にまだない品目だけ（stockOrderAddHits）。押すとその品目を注文する品目の最後の行に足す
+   * （チェック済み・数 1）。足した行は今の行と同じく − ＋ で直せ、チェックを外せる。
+   */
+  function orderAddSection() {
+    ov.addHead = el('p', 'of-sec-head', T.orderFormAddSection);
+    root.appendChild(ov.addHead);
+    var box = el('div', 'of-group of-add');
+    var input = el('input', 'of-add-input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.maxLength = 30;
+    input.setAttribute('placeholder', T.orderFormAddPlaceholder);
+    input.setAttribute('aria-label', T.orderFormAddLabel);
+    input.value = ov.addText;
+    var area = el('div', 'of-add-hits');
+    input.addEventListener('input', function () {
+      ov.addText = String(input.value);
+      renderOrderAddHits(area, input);
+    });
+    box.appendChild(input);
+    box.appendChild(area);
+    root.appendChild(box);
+    root.appendChild(el('p', 'of-sec-foot', T.orderFormAddNote));
+    renderOrderAddHits(area, input);
+  }
+
+  /** T75 品目を足すの結果の場所だけを作り直す（探す字が空なら何も出さない）。 */
+  function renderOrderAddHits(area, input) {
+    while (area.firstChild) area.removeChild(area.firstChild);
+    if (stockSearchKey(ov.addText) === '') return;
+    var r = stockOrderAddHits(ov.src, ov.addText, ov.rows.map(function (x) { return x.item; }), STOCK_ORDER_ADD_MAX);
+    if (r.hits.length === 0) {
+      area.appendChild(el('p', 'of-add-none', T.orderFormAddNone));
+      return;
+    }
+    r.hits.forEach(function (hit) {
+      var b = button('', 'of-add-hit stock-order-add-hit', function () {
+        addOrderRow(hit);
+        ov.addText = '';
+        input.value = '';
+        renderOrderAddHits(area, input);
+      });
+      b.setAttribute('aria-label', hit.item + T.orderFormAddHitLabelTail);
+      var text = el('span', 'of-text');
+      text.appendChild(el('span', 'of-name', hit.item));
+      if (typeof hit.stock === 'number') text.appendChild(el('span', 'of-sub', T.orderFormAddStockHead + hit.stock + ov.unit));
+      b.appendChild(text);
+      var plus = el('span', 'of-add-plus', T.orderFormPlus);
+      plus.setAttribute('aria-hidden', 'true');
+      b.appendChild(plus);
+      area.appendChild(b);
+    });
+    if (r.more >= 1) area.appendChild(el('p', 'of-add-none', T.searchMoreHead + r.more + T.searchMoreTail));
+  }
+
+  /** T75 品目を注文する品目の最後の行に足す（チェック済み・数 1）。注文コードのある品目を初めて足したら、注文コードの列とモノタロウの一言も出す。 */
+  function addOrderRow(hit) {
+    var a = stockOrderAddRow(hit);
+    var r = { item: a.item, text: a.text, start: a.text, by: a.by, code: a.code, stock: a.stock, checked: true };
+    ov.rows.push(r);
+    ov.group.appendChild(orderFormLine(r));
+    if (r.code !== '' && !ov.withCode) {
+      ov.withCode = true;
+      ov.codeNote = el('p', 'of-sec-foot', T.orderFormCodeNote);
+      root.insertBefore(ov.codeNote, ov.addHead);
+    }
+    updateOrderSheet();
   }
 
   /** 数量の欄が空でなく 1〜9999 の整数でないときだけ、行の下に文（その行は注文書に載らない）。 */

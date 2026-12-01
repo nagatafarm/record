@@ -386,6 +386,96 @@ function isMapUrl(v) {
   return typeof v === 'string' && /^https:\/\/[^\s?#]+\?key=[^\s?#&]+$/.test(v);
 }
 
+/** T74 地図の URL だけの要求（なえログの「マップ」を開くとき。form の代わりに送る）。 */
+function recordAppMapUrlBody_(idToken) {
+  return { action: 'mapUrl', idToken: idToken };
+}
+
+/** T74 mapUrl の答え（result ok・name が文字列・mapUrl はないか地図の URL の形）か。 */
+function recordAppIsMapOnly_(data) {
+  if (data === null || typeof data !== 'object' || data.result !== 'ok' || typeof data.name !== 'string') return false;
+  return data.mapUrl === undefined || isMapUrl(data.mapUrl);
+}
+
+/**
+ * T74 なえログの「マップ」で受け取った地図の URL を、そのタブを開いている間だけ覚える（sessionStorage。端末の外へ出ない）。
+ * 誰の分かは、なえログの合言葉の指紋（SHA-256）で見分ける（合言葉そのものは覚えない）。ログアウト・別の人のログインで合言葉が
+ * 変わると使わずに消す。覚えるのは 10 分まで（窓口の合言葉の確かめの覚えと同じ長さ）。
+ */
+var RECORD_APP_MAP_KEEP_KEY = 'record.mapKeep1';
+var RECORD_APP_MAP_KEEP_MS = 600000;
+
+/** T74 合言葉の指紋（SHA-256 の16進）を Promise で返す。作れない（subtle がない・失敗）ときは ''。例外を投げない。 */
+function recordAppTokenPrint_(token, subtle) {
+  try {
+    if (typeof token !== 'string' || token === '' || !subtle || typeof subtle.digest !== 'function' || typeof TextEncoder !== 'function') {
+      return Promise.resolve('');
+    }
+    return Promise.resolve(subtle.digest('SHA-256', new TextEncoder().encode('record-map\n' + token))).then(function (buf) {
+      var bytes = new Uint8Array(buf);
+      var out = '';
+      for (var i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+      return out;
+    }, function () {
+      return '';
+    });
+  } catch (e) {
+    return Promise.resolve('');
+  }
+}
+
+/** T74 覚えた地図の URL を読む。指紋が同じで 10 分以内なら { mapUrl, name }、ほかは null（合わない・古い・壊れた覚えは消す）。例外を投げない。 */
+function recordAppMapKeepRead_(storage, print, nowMs) {
+  try {
+    if (!storage || typeof print !== 'string' || print === '') return null;
+    var text = storage.getItem(RECORD_APP_MAP_KEEP_KEY);
+    if (typeof text !== 'string' || text === '') return null;
+    var k = null;
+    try {
+      k = JSON.parse(text);
+    } catch (e1) {
+      k = null;
+    }
+    var ok = k !== null && typeof k === 'object' && k.p === print && isMapUrl(k.u) && typeof k.n === 'string' &&
+      typeof k.t === 'number' && typeof nowMs === 'number' && k.t <= nowMs && nowMs - k.t < RECORD_APP_MAP_KEEP_MS;
+    if (!ok) {
+      storage.removeItem(RECORD_APP_MAP_KEEP_KEY);
+      return null;
+    }
+    return { mapUrl: k.u, name: k.n };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** T74 地図の URL を覚える（覚えられなくても続ける）。 */
+function recordAppMapKeepWrite_(storage, print, mapUrl, name, nowMs) {
+  try {
+    if (!storage || typeof print !== 'string' || print === '' || !isMapUrl(mapUrl) || typeof name !== 'string') return;
+    storage.setItem(RECORD_APP_MAP_KEEP_KEY, JSON.stringify({ p: print, u: mapUrl, n: name, t: nowMs }));
+  } catch (e) {
+    // 覚えられなくても続ける
+  }
+}
+
+/** T74 覚えた地図の URL を消す（なえログにログインしていないときなど）。 */
+function recordAppMapKeepClear_(storage) {
+  try {
+    if (storage) storage.removeItem(RECORD_APP_MAP_KEEP_KEY);
+  } catch (e) {
+    // 消せなくても続ける
+  }
+}
+
+/** T74 このタブの sessionStorage（使えなければ null）。 */
+function recordAppSessionStore_() {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage ? sessionStorage : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 /**
  * T64 地図の URL に足す「&by=<名前>」（地図の「現場の声」のボタンに付ける名前）。
  * 名前が文字列でない・前後の空白を除いて空・50 字を超える・userId の形（名前が取れなかったとき）・符号化できないときは ''（何も足さない）。
@@ -1840,6 +1930,56 @@ function recordAppStart_() {
     });
   }
 
+  /** T74 なえログの枠の中で、地図の URL（&panel=float・名前を足して）に移る。移れたら true。 */
+  function assignNaelogMap(mapUrl, name) {
+    try {
+      window.location.assign(mapUrl + '&panel=float' + recordAppMapBy_(name));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * T74 なえログの「マップ」（?go=map&from=naelog）：form を丸ごと読まず、地図の URL だけの要求（mapUrl）を送ってすぐ地図へ移る。
+   * 同じタブで 10 分以内に開き直したときは、覚えた URL ですぐ移る（要求を送らない）。窓口が mapUrl を知らない（古い窓口で invalid）ときは、今までの form で開く。
+   */
+  function openNaelogMap(preset) {
+    var store = recordAppSessionStore_();
+    var subtle = typeof crypto !== 'undefined' && crypto ? crypto.subtle : null;
+    recordAppTokenPrint_(state.idToken, subtle).then(function (print) {
+      var kept = recordAppMapKeepRead_(store, print, Date.now());
+      if (kept !== null && assignNaelogMap(kept.mapUrl, kept.name)) return null;
+      return postGas(recordAppMapUrlBody_(state.idToken)).then(function (r) {
+        if (!r.ok) {
+          showMessage(T.loadFailed);
+          return;
+        }
+        var data = r.data;
+        if (data.result === 'invalid') {
+          loadForm(preset, true);
+          return;
+        }
+        if (data.result !== 'ok') {
+          showMessage(typeof data.message === 'string' ? data.message : T.loadFailed);
+          return;
+        }
+        if (!recordAppIsMapOnly_(data)) {
+          showMessage(T.loadFailed);
+          return;
+        }
+        if (data.mapUrl === undefined) {
+          showMessage(RECORD_APP_MAP_TEXT.missing);
+          return;
+        }
+        recordAppMapKeepWrite_(store, print, data.mapUrl, data.name, Date.now());
+        if (!assignNaelogMap(data.mapUrl, data.name)) showMessage(T.loadFailed);
+      });
+    }).catch(function () {
+      showMessage(T.loadFailed);
+    });
+  }
+
   /** LINE のアプリの外（PC のブラウザなど）で開いたときだけ true。分からないとき（関数がない・例外）は false。 */
   function isExternal() {
     if (naelogMode) return true;
@@ -1915,6 +2055,8 @@ function recordAppStart_() {
   }).then(function () {
     var token = naelogMode ? (naelogToken === '' ? '' : 'naelog.' + naelogToken) : liff.getIDToken();
     if (typeof token !== 'string' || token === '') {
+      // T74 なえログにログインしていない（ログアウトした後）：覚えた地図の URL を消す
+      if (naelogMode) recordAppMapKeepClear_(recordAppSessionStore_());
       showMessage(naelogMode ? T.naelogLogin : T.liffFailed);
       return;
     }
@@ -1957,7 +2099,9 @@ function recordAppStart_() {
     }
     if (goMap) {
       if (external) addHomeBar();
-      loadForm(preset, true);
+      // T74 なえログの「マップ」は地図の URL だけを読む。LINE から開いたときは今までどおり form（地図の窓の後ろに記録の画面を残す）
+      if (naelogMode) openNaelogMap(preset);
+      else loadForm(preset, true);
       return;
     }
     if (external && preset === null) {
