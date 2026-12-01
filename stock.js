@@ -1336,8 +1336,18 @@ function stockAppStart(root, config, idToken, mode) {
     });
   }
 
-  /** GAS へ POST し、{ ok: true, data } か { ok: false } を返す（失敗・2xx 以外・JSON でない・時間切れは同じ扱い）。 */
+  /**
+   * 在庫の要求を送り、{ ok: true, data } か { ok: false } を返す。
+   * T71 なえログの中で開いて Supabase のログインがあるときは、Supabase で受ける（stock-sb.js）。受けない・読めないときは GAS へ。
+   */
   function post(body) {
+    var sb = typeof stockSbProcess === 'function' ? stockSbProcess(body) : null;
+    if (sb) return sb.then(function (r) { return r || postGas(body); }, function () { return { ok: false }; });
+    return postGas(body);
+  }
+
+  /** GAS へ POST し、{ ok: true, data } か { ok: false } を返す（失敗・2xx 以外・JSON でない・時間切れは同じ扱い）。 */
+  function postGas(body) {
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, STOCK_TIMEOUT_MS);
     return fetch(config.apiUrl + '?route=stock', {
