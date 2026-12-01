@@ -1,7 +1,7 @@
 /*
  * 記録画面（LIFF）の在庫の画面。?go=stock（入庫出庫）・?go=stocklist（在庫を見る）・?go=stockhistory（入出庫の履歴）で app.js から呼ばれる。
  * 種類・単位・品目・区分・残りの数は毎回 GAS（?route=stock）から受け取る（このファイルに品目名・種類名・単位などの現場の情報を書かない）。
- * 表示はすべて createElement と textContent で作る。キーボードを出す要素は、数の入力欄（T67 の注文書の数量の欄を含む）・品目名で探す欄・JAN コードの番号の欄だけ。
+ * 表示はすべて createElement と textContent で作る（T73 帯のセレクトボックスの option も）。キーボードを出す要素は、数の入力欄（T67 の注文書の数量の欄を含む）・品目名で探す欄・JAN コードの番号の欄だけ。
  * T67 注文書の画面のチェック（checkbox）はキーボードを出さない。文をコピーの予備の textarea は readonly で、コピーの間だけ画面の外に置いてすぐ消す。
  * T69 注文書の画面のチェックは丸い印の button（role=checkbox）、数量は stepper（− ＋ の button）で変えるのが主で、どちらもキーボードを出さない。
  * 数量の欄（数の入力欄）は残し、押したときだけ数字のキーボードで直接入れられる。
@@ -135,6 +135,8 @@ var STOCK_APP_TEXT = {
   regBackToList: '一覧に戻る',
   filterAll: 'すべて',
   filterOrder: '要発注だけ',
+  // T73 在庫を見るの帯のセレクトボックスの見出し（種類は kindHeading）
+  listShowLabel: '表示',
   openAll: '全部開く',
   closeAll: '全部閉じる',
   toggleClosed: '▶ ',
@@ -689,6 +691,8 @@ var STOCK_ORDER_SCREEN_CSS = [
   '.of-sec-foot{margin:7px 32px 0;font-size:13px;line-height:1.45;color:#6d6d72;white-space:normal}',
   '.of-group{margin:0 16px;background:#fff;border-radius:10px;overflow:hidden}',
   '.of-item{position:relative}',
+  // T73 チェックした（注文書に載せる）行は、うすい緑の地
+  '.of-item:has(.of-check[aria-checked="true"]){background:#e8f5e9}',
   '.of-item+.of-item::before{content:"";position:absolute;top:0;left:52px;right:0;border-top:0.5px solid rgba(60,60,67,0.29)}',
   '.of-item-main{display:flex;flex-wrap:wrap;align-items:center;column-gap:4px;min-height:60px;padding:4px 10px 4px 0}',
   '.of-check{flex:1 1 200px;min-width:0;display:flex;align-items:center;gap:12px;min-height:52px;padding:4px 4px 4px 14px;background:none;border:none;border-radius:0;color:#000;font-size:17px;text-align:left}',
@@ -1141,15 +1145,15 @@ function stockAppStart(root, config, idToken, mode) {
     return name;
   }
 
-  /** 残りのかたまり（残：・数（大きい太字）・単位、記録がなければ 残：記録なし）。 */
-  function amountEl(stock, unit) {
+  /** 残りのかたまり（残：・数（大きい太字）・単位、記録がなければ 残：記録なし）。T73 small なら数を一回り小さく（在庫を見るの札）。 */
+  function amountEl(stock, unit, small) {
     var box = el('div');
     var head = el('span', '', T.nowPrefix);
     head.style.fontSize = '14px';
     box.appendChild(head);
     if (typeof stock === 'number') {
       var n = el('span', '', String(stock));
-      n.style.fontSize = '24px';
+      n.style.fontSize = small ? '20px' : '24px';
       n.style.fontWeight = 'bold';
       n.style.fontVariantNumeric = 'tabular-nums';
       var u = el('span', '', unit);
@@ -1165,10 +1169,13 @@ function stockAppStart(root, config, idToken, mode) {
     return box;
   }
 
-  /** 在庫の行（左に品目名と印、右に残り）。warn なら赤い太字（既存の status error）。印の決まりは stockItemParts と同じ。 */
-  function itemRow(entry, unit, warn) {
+  /**
+   * 在庫の行（左に品目名と印、右に残り）。warn なら赤い太字（既存の status error）。印の決まりは stockItemParts と同じ。
+   * T73 list（在庫を見るの区分の中）なら、行の間を細い線で区切り、残りを角丸のうすい灰の小さな札にする（stock-row・stock-tag）。
+   */
+  function itemRow(entry, unit, warn, list) {
     var parts = stockItemParts(entry, unit);
-    var row = el('div', warn ? 'status error' : 'name');
+    var row = el('div', (warn ? 'status error' : 'name') + (list ? ' stock-row' : ''));
     row.style.display = 'flex';
     row.style.justifyContent = 'space-between';
     row.style.alignItems = 'baseline';
@@ -1194,7 +1201,15 @@ function stockAppStart(root, config, idToken, mode) {
       last.style.lineHeight = '1.35';
       left.appendChild(last);
     }
-    var right = amountEl(entry.stock, unit);
+    var right = amountEl(entry.stock, unit, list === true);
+    if (list) {
+      row.style.alignItems = 'center';
+      // T73 残りのかたまりを札にし、目安・発注はその下に右寄せで（札の外）
+      var tag = right;
+      tag.className = 'stock-tag';
+      right = el('div');
+      right.appendChild(tag);
+    }
     // T61 §0.7 数が記録されていて目安が 0〜99999 の整数のときだけ、数の下に小さく「目安 5」（単位なし・灰色の普通の字）
     var th = entry.threshold;
     if (typeof entry.stock === 'number' && typeof th === 'number' && Number.isInteger(th) && th >= 0 && th <= 99999) {
@@ -3244,10 +3259,11 @@ function stockAppStart(root, config, idToken, mode) {
     if (qtys) root.appendChild(el('p', 'note', T.qtyNote));
     // T69 目安から発注の数を出した品目が1つ以上あるときだけ、その下に一言
     if (fallbacks) root.appendChild(el('p', 'note', T.qtyFallbackNote));
-    lv = { data: data, text: '', order: false, kinds: Object.create(null), groups: Object.create(null), band: null, filterAll: null, filterOrder: null,
+    lv = { data: data, text: '', order: false, kinds: Object.create(null), groups: Object.create(null), band: null, kindSelect: null, showSelect: null,
       body: [], anchor: null, fkey: '', fkinds: Object.create(null), fgroups: Object.create(null) };
     lv.wide = stockIsWide();
-    // T70 種類が2つ以上なら、入出庫の画面と同じ「種類」の枠（ボタンで1つ選ぶ）を出し、選んだ種類だけを出す（はじめから開いた形）
+    // T70 種類が2つ以上なら、種類を1つ選び、選んだ種類だけを出す
+    // T73 選ぶのは帯の中の「種類」のセレクトボックス（「種類」の枠のカードはなくした）
     lv.pick = null;
     if (data.kinds.length >= 2) {
       var names = data.kinds.map(function (k) { return k.kind; });
@@ -3255,7 +3271,6 @@ function stockAppStart(root, config, idToken, mode) {
         : names.indexOf(state.kind) >= 0 ? state.kind : names[0];
       listKindPick = lv.pick;
       lv.kinds[lv.pick] = true;
-      root.appendChild(listKindChoices());
     }
     root.appendChild(listBand());
     var row = el('div', 'action-row result-actions');
@@ -3269,33 +3284,50 @@ function stockAppStart(root, config, idToken, mode) {
     renderListBody();
   }
 
-  /** T70 在庫を見るの「種類」の枠（入出庫の画面と同じ形。押すと、その種類だけを開いた形で出す）。 */
-  function listKindChoices() {
-    var card = el('div', 'card');
-    card.appendChild(el('h2', 'heading', T.kindHeading));
-    var box = el('div', 'choices');
-    var btns = [];
-    lv.data.kinds.forEach(function (k) {
-      var b = choiceButton(k.kind, lv.pick === k.kind, function () {
-        if (lv.pick === k.kind) return;
-        lv.pick = k.kind;
-        listKindPick = k.kind;
-        lv.kinds[k.kind] = true;
-        btns.forEach(function (x) {
-          var on = x.k === k.kind;
-          x.b.className = 'choice' + (on ? ' selected' : '');
-          x.b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-        renderListBody();
-      });
-      btns.push({ k: k.kind, b: b });
-      box.appendChild(b);
+  /**
+   * T73 帯の中のセレクトボックス（見出しの小さな字と、白い角丸の枠の中の select・右に ∨）。
+   * options は [{ value, text }]。選び直すと（change）onChange(value)。返すのは { field, select }。
+   */
+  function bandSelect(label, options, value, onChange) {
+    var field = el('label', 'stock-select-field');
+    field.appendChild(el('span', 'stock-select-label', label));
+    var box = el('span', 'stock-select-box');
+    var select = el('select', 'stock-select');
+    options.forEach(function (o) {
+      var op = el('option', '', o.text);
+      op.value = o.value;
+      if (o.value === value) op.selected = true;
+      select.appendChild(op);
     });
-    card.appendChild(box);
-    return card;
+    select.value = value;
+    select.addEventListener('change', function () {
+      onChange(String(select.value));
+    });
+    box.appendChild(select);
+    var chev = el('span', 'stock-select-chev');
+    chev.setAttribute('aria-hidden', 'true');
+    box.appendChild(chev);
+    field.appendChild(box);
+    return { field: field, select: select };
   }
 
-  /** 在庫を見るの上の帯（探す欄・すべて／要発注だけ）。 */
+  /** T70 種類を選び直す（T73 種類のセレクトボックスの change から）。選んだ種類だけを出す。 */
+  function setListKind(name) {
+    if (lv.pick === name) return;
+    var ok = lv.data.kinds.some(function (k) { return k.kind === name; });
+    if (!ok) return;
+    lv.pick = name;
+    listKindPick = name;
+    lv.kinds[name] = true;
+    if (lv.kindSelect !== null && lv.kindSelect.value !== name) lv.kindSelect.value = name;
+    renderListBody();
+  }
+
+  /**
+   * 在庫を見るの上の帯（探す欄と、その下の1行に 種類・表示 のセレクトボックス）。帯ごと上に貼り付く。
+   * T73 種類が2つ以上なら左に「種類」、右に「表示」（すべて／要発注だけ）を半分ずつ。種類が1つなら「表示」だけを幅いっぱいに。
+   * 探す欄は帯の最初の子のまま（注文書から戻るときに文字を戻す）。
+   */
   function listBand() {
     var b = stickyBand('list');
     lv.band = b;
@@ -3303,11 +3335,20 @@ function stockAppStart(root, config, idToken, mode) {
       lv.text = v;
       renderListBody();
     }));
-    var r = el('div', 'action-row');
-    lv.filterAll = bandButton(choiceButton(T.filterAll, true, function () { setListOrder(false); }));
-    lv.filterOrder = bandButton(choiceButton(T.filterOrder, false, function () { setListOrder(true); }));
-    r.appendChild(lv.filterAll);
-    r.appendChild(lv.filterOrder);
+    var r = el('div', 'stock-selects');
+    lv.kindSelect = null;
+    if (lv.pick !== null) {
+      var ks = bandSelect(T.kindHeading, lv.data.kinds.map(function (k) { return { value: k.kind, text: k.kind }; }), lv.pick, setListKind);
+      lv.kindSelect = ks.select;
+      r.appendChild(ks.field);
+    } else {
+      r.className = 'stock-selects single';
+    }
+    var ss = bandSelect(T.listShowLabel, [{ value: 'all', text: T.filterAll }, { value: 'order', text: T.filterOrder }], 'all', function (v) {
+      setListOrder(v === 'order');
+    });
+    lv.showSelect = ss.select;
+    r.appendChild(ss.field);
     b.appendChild(r);
     return b;
   }
@@ -3315,10 +3356,8 @@ function stockAppStart(root, config, idToken, mode) {
   function setListOrder(on) {
     if (lv.order === on) return;
     lv.order = on;
-    lv.filterAll.className = 'choice' + (on ? '' : ' selected');
-    lv.filterAll.setAttribute('aria-pressed', on ? 'false' : 'true');
-    lv.filterOrder.className = 'choice' + (on ? ' selected' : '');
-    lv.filterOrder.setAttribute('aria-pressed', on ? 'true' : 'false');
+    var v = on ? 'order' : 'all';
+    if (lv.showSelect !== null && lv.showSelect.value !== v) lv.showSelect.value = v;
     renderListBody();
   }
 
@@ -3366,63 +3405,50 @@ function stockAppStart(root, config, idToken, mode) {
     return n >= 1 ? el('p', 'status error', T.orderSomeHead + n + T.orderSomeTail) : null;
   }
 
-  /** 在庫を見るの種類の枠。locked（探している間・要発注だけの間）は絞った中の開け閉め（lv.fkinds）を使い、lv.kinds は変えない。k は絞った写し。 */
+  /**
+   * 在庫を見るの種類のかたまり。k は絞った写し。
+   * T73 種類の開け閉め（▼ 農薬 の見出しのボタン）はなくし、いつも開いた形（注文書を作るの行と区分の見出し）で出す。
+   * 種類の名前は、種類の枠（T70。種類が2つ以上）がないときだけ見出しの字（ボタンではない）で出す。
+   * かたまりは角丸の枠の箱にせず、画面の幅いっぱいの白い一覧（行の間は細い線）にする（駅を選ぶ画面の形）。
+   */
   function listKindCard(k, locked) {
-    var card = el('div', 'card');
     var count = 0;
     k.groups.forEach(function (g) { count += g.items.length; });
     if (!k.ready || count === 0) {
+      var card = el('div', 'card');
       card.appendChild(el('h2', 'heading', k.kind));
       if (!k.ready) card.appendChild(el('p', 'status error', T.kindNotReady));
       else card.appendChild(el('p', 'note', T.kindEmpty));
       return card;
     }
-    var h = el('h2', 'heading');
+    var box = el('div', 'stock-list');
+    if (lv.pick === null) box.appendChild(el('h2', 'stock-list-kind', k.kind));
+    // T67 要発注の品目がある種類は「注文書を作る」の行
     var ob = orderFormButtonRow(k.kind);
-    var fill = function (open) {
-      while (h.nextSibling) card.removeChild(h.nextSibling);
-      if (!open) {
-        var all = [];
-        k.groups.forEach(function (g) { all = all.concat(g.items); });
-        var s = orderSomeEl(orderCount(all));
-        if (s !== null) card.appendChild(s);
-        // T67 要発注の品目がある種類は、要発注あり（n品目）の下に「注文書を作る」
-        if (ob !== null) card.appendChild(ob);
-        return;
-      }
-      if (ob !== null) card.appendChild(ob);
-      k.groups.forEach(function (g) { card.appendChild(listGroupBox(k, g, locked)); });
-    };
-    var first = locked ? lv.fkinds[k.kind] !== true : lv.kinds[k.kind] === true;
-    var b = foldButton(k.kind, first, true, function () {
-      var open;
-      if (locked) {
-        open = lv.fkinds[k.kind] === true;
-        if (open) delete lv.fkinds[k.kind];
-        else lv.fkinds[k.kind] = true;
-      } else {
-        open = lv.kinds[k.kind] !== true;
-        if (open) lv.kinds[k.kind] = true;
-        else delete lv.kinds[k.kind];
-      }
-      setFold(b, k.kind, open);
-      fill(open);
-      if (!open) keepBelowBand(b, lv.band);
-    });
-    h.appendChild(b);
-    card.appendChild(h);
-    fill(first);
-    return card;
+    if (ob !== null) {
+      ob.style.margin = '0';
+      ob.style.padding = '8px 16px';
+      ob.style.borderTop = 'none';
+      ob.style.borderBottom = '1px solid #d9ded6';
+      box.appendChild(ob);
+    }
+    k.groups.forEach(function (g) { box.appendChild(listGroupBox(k, g, locked)); });
+    return box;
+  }
+
+  /** T73 区分の見出しの文字の色（開いているときはなえログの緑）と、右の山形の向き（閉じている ∨・開いている ∧）と aria-expanded。 */
+  function setGroupFold(b, open) {
+    b.className = 'stock-fold' + (open ? ' open' : '');
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
   /**
-   * 在庫を見るの区分のかたまり（見出しは開け閉め。閉じているときは要発注あり（n品目））。種類より一段下げ（16px）、左に縦の線。見出しに ■ は付けない。
+   * 在庫を見るの区分のかたまり（見出しは開け閉め。閉じているときは要発注あり（n品目））。
+   * T73 見出しは幅いっぱいの行（左に区分の名前の太字、右に細い山形。角丸の枠の箱にしない）。品目は1行ずつ（左に品目名、右に残りの札）。
    * locked の間は絞った中の開け閉め（lv.fgroups）を使い、lv.groups は変えない。
    */
   function listGroupBox(k, g, locked) {
-    var box = el('div');
-    box.style.paddingLeft = '12px';
-    box.style.borderLeft = '4px solid #7a847a';
+    var box = el('div', 'stock-group');
     var wide = lv.wide === true;
     if (wide) {
       box.style.display = 'grid';
@@ -3430,22 +3456,24 @@ function stockAppStart(root, config, idToken, mode) {
       box.style.columnGap = '24px';
     }
     var key = listGroupKey(k.kind, g.label);
-    var name = g.label;
     var fill = function (open) {
       while (b.nextSibling) box.removeChild(b.nextSibling);
       if (!open) {
         var s = orderSomeEl(orderCount(g.items));
-        if (s !== null && wide) s.style.gridColumn = '1 / -1';
-        if (s !== null) box.appendChild(s);
+        if (s !== null) {
+          s.className = 'status error stock-group-some';
+          if (wide) s.style.gridColumn = '1 / -1';
+          box.appendChild(s);
+        }
         return;
       }
       g.items.forEach(function (e) {
         var warn = e.order || (e.stock !== null && e.stock < 0);
-        box.appendChild(itemRow(e, k.unit, warn));
+        box.appendChild(itemRow(e, k.unit, warn, true));
       });
     };
     var first = locked ? lv.fgroups[key] !== true : lv.groups[key] === true;
-    var b = foldButton(name, first, false, function () {
+    var b = button('', 'stock-fold', function () {
       var open;
       if (locked) {
         open = lv.fgroups[key] === true;
@@ -3456,10 +3484,15 @@ function stockAppStart(root, config, idToken, mode) {
         if (open) lv.groups[key] = true;
         else delete lv.groups[key];
       }
-      setFold(b, name, open);
+      setGroupFold(b, open);
       fill(open);
       if (!open) keepBelowBand(b, lv.band);
     });
+    b.appendChild(el('span', 'stock-fold-name', g.label));
+    var chev = el('span', 'stock-chev');
+    chev.setAttribute('aria-hidden', 'true');
+    b.appendChild(chev);
+    setGroupFold(b, first);
     if (wide) b.style.gridColumn = '1 / -1';
     box.appendChild(b);
     fill(first);

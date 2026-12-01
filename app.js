@@ -702,8 +702,19 @@ function recordAppStart_() {
     root.appendChild(el('p', 'message', text));
   }
 
+  /**
+   * 記録画面の要求を送り、{ ok: true, data } か { ok: false } を返す。
+   * T72 なえログの中で開いて Supabase のログインがあるときは、Supabase で受ける（weed-sb.js）。受けない・読めないときは GAS へ。
+   * gasOnly（地図を開くときの FORM）は GAS だけ（地図の URL は GAS が持つ）。
+   */
+  function post(body, gasOnly) {
+    var sb = gasOnly !== true && typeof weedSbProcess === 'function' ? weedSbProcess(body) : null;
+    if (sb) return sb.then(function (r) { return r || postGas(body); }, function () { return { ok: false }; });
+    return postGas(body);
+  }
+
   /** GAS へ POST し、{ ok: true, data } か { ok: false } を返す（失敗・2xx 以外・JSON でない・時間切れは同じ扱い）。 */
-  function post(body) {
+  function postGas(body) {
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, RECORD_APP_TIMEOUT_MS);
     return fetch(config.apiUrl + '?route=record', {
@@ -1776,7 +1787,7 @@ function recordAppStart_() {
 
   /** FORM を読む。goMap（起動時の go=map）は確認が済んで選ぶ画面を出すときに1回だけ使う。 */
   function loadForm(preset, goMap) {
-    post(buildFormBody(state.idToken)).then(function (r) {
+    post(buildFormBody(state.idToken), goMap === true).then(function (r) {
       if (!r.ok) {
         showMessage(T.loadFailed);
         return;
