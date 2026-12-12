@@ -43,6 +43,10 @@ var STOCK_SMALL_INT_PATTERN_ = /^[0-9]{1,5}$/;
 var STOCK_AT_PATTERN_ = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 var STOCK_MOVE_WORDS_ = { in: '入庫', out: '出庫', count: '棚卸' };
 var STOCK_MOVE_KEYS_ = ['in', 'out', 'count'];
+// T76 在庫の数に入れない動き（発注・棚卸完了）。記録・履歴・取り消しは今の動きと同じ。
+var STOCK_MARK_MOVE_WORDS_ = { order: '発注', done: '棚卸完了' };
+// T76 棚卸完了の記録の品目の欄（決まった印。品目のシートの品目ではない）と数（いつも 0）
+var STOCK_DONE_ITEM_ = '全品目';
 var STOCK_COUNT_MAX_ = 999;
 var STOCK_DUPLICATE_WINDOW_MS_ = 120000;
 var STOCK_CANCEL_WINDOW_MS_ = 86400000;
@@ -201,7 +205,22 @@ function stockMoveOf_(v) {
   for (var i = 0; i < STOCK_MOVE_KEYS_.length; i++) {
     if (STOCK_MOVE_WORDS_[STOCK_MOVE_KEYS_[i]] === s || { in: '入れた', out: '使った', count: '数えなおし' }[STOCK_MOVE_KEYS_[i]] === s) return STOCK_MOVE_KEYS_[i];
   }
+  // T76 発注・棚卸完了
+  if (s === STOCK_MARK_MOVE_WORDS_.order) return 'order';
+  if (s === STOCK_MARK_MOVE_WORDS_.done) return 'done';
   return null;
+}
+
+/** T76 在庫の数に入れない動き（発注・棚卸完了）か。 */
+function stockIsMarkMove_(move) {
+  return move === 'order' || move === 'done';
+}
+
+/** T76 動きの語（入庫・出庫・棚卸・発注・棚卸完了）。知らない動き → ''。 */
+function stockMoveWord_(move) {
+  if (Object.prototype.hasOwnProperty.call(STOCK_MOVE_WORDS_, move)) return STOCK_MOVE_WORDS_[move];
+  if (Object.prototype.hasOwnProperty.call(STOCK_MARK_MOVE_WORDS_, move)) return STOCK_MARK_MOVE_WORDS_[move];
+  return '';
 }
 
 /**
@@ -226,7 +245,9 @@ function stockRowShape_(row, lib) {
 
 /** 記録の表示名 `<品目名> <動きの語> <数><単位>`。 */
 function stockLabel_(item, move, count, unit) {
-  return item + ' ' + STOCK_MOVE_WORDS_[move] + ' ' + count + (typeof unit === 'string' ? unit : '');
+  // T76 棚卸完了は数を出さない（`全品目 棚卸完了`）
+  if (move === 'done') return item + ' ' + STOCK_MARK_MOVE_WORDS_.done;
+  return item + ' ' + stockMoveWord_(move) + ' ' + count + (typeof unit === 'string' ? unit : '');
 }
 
 /** §0.2 Script Properties の在庫のスプレッドシートの ID の読み方（純粋）。形が違えば null。 */
@@ -451,7 +472,8 @@ function stockCompute_(groups, arranged) {
   var rows = [];
   for (var r = 1; r < arranged.length; r++) {
     var s = stockRowShape_(arranged[r], lib);
-    if (s === null || s.cancelled || !has(s.key)) continue;
+    // T76 発注・棚卸完了は在庫の数に入れない
+    if (s === null || s.cancelled || !has(s.key) || stockIsMarkMove_(s.move)) continue;
     s.index = r;
     rows.push(s);
   }
@@ -506,6 +528,8 @@ function stockAtLabel_(at) {
 /** 要求の数として正しいか（安全な整数・in/out は 1〜999・count は 0〜999）。 */
 function stockIsCount_(v, move) {
   if (typeof v !== 'number' || !Number.isSafeInteger(v)) return false;
+  // T76 棚卸完了の数はいつも 0（発注は in・out と同じ 1〜999）
+  if (move === 'done') return v === 0;
   var min = move === 'count' ? 0 : 1;
   return v >= min && v <= STOCK_COUNT_MAX_;
 }
@@ -528,7 +552,8 @@ function stockParseRequest_(e) {
   if (req.action === 'stockRecord') {
     if (!stockIsText_(req.kind, 1, STOCK_MAX_KIND_LENGTH_)) return null;
     if (!stockIsText_(req.item, 1, STOCK_MAX_ITEM_LENGTH_)) return null;
-    if (STOCK_MOVE_KEYS_.indexOf(req.move) === -1) return null;
+    // T76 1件の記録は 棚卸完了（done）も受ける
+    if (STOCK_MOVE_KEYS_.indexOf(req.move) === -1 && req.move !== 'done') return null;
     if (!stockIsCount_(req.count, req.move)) return null;
   }
   if (req.action === 'stockCancel') {
@@ -545,7 +570,8 @@ function stockParseRequest_(e) {
 /** stockBatch の要求の形（kind・move・entries）。entries の品目は正規化して '' でなく、要素のあいだで重ならない。 */
 function stockIsBatchRequest_(req) {
   if (!stockIsText_(req.kind, 1, STOCK_MAX_KIND_LENGTH_)) return false;
-  if (STOCK_MOVE_KEYS_.indexOf(req.move) === -1) return false;
+  // T76 まとめての記録は 発注（order）も受ける
+  if (STOCK_MOVE_KEYS_.indexOf(req.move) === -1 && req.move !== 'order') return false;
   var entries = req.entries;
   if (!Array.isArray(entries) || entries.length < 1 || entries.length > STOCK_MAX_BATCH_ENTRIES_) return false;
   var lib = stockLib_();
@@ -650,6 +676,8 @@ function stockKindEntry_(kind, deps, nowMs) {
   if (arranged === null) return notReady;
   var computed = stockCompute_(groups, arranged);
   var lastIns = typeof nowMs === 'number' ? stockLastIns_(arranged, stockLib_()) : null;
+  // T76 発注済み（発注のあと入庫がまだの品目）と、前回の棚卸完了（どちらも nowMs が数のときだけ＝stockList_ から）
+  var marks = typeof nowMs === 'number' ? stockMarks_(arranged, stockLib_()) : null;
   var out = [];
   for (var g = 0; g < groups.length; g++) {
     var items = [];
@@ -662,11 +690,21 @@ function stockKindEntry_(kind, deps, nowMs) {
       if (qty !== null) one.orderQty = qty;
       // T69 注文コードのある品目だけ、最後に code（8けたの数字の字）
       if (typeof it.code === 'string') one.code = it.code;
+      // T76 発注済みの品目だけ、最後に ordered（発注した日 `M/D`。違う年は `yyyy/M/D`）
+      if (marks !== null && typeof marks.ordered[it.key] === 'string') one.ordered = stockDateLabel_(marks.ordered[it.key], nowMs);
       items.push(one);
     }
     out.push({ label: groups[g].label, items: items });
   }
-  return { kind: kind.kind, unit: kind.unit, ready: true, groups: out };
+  var entry = { kind: kind.kind, unit: kind.unit, ready: true, groups: out };
+  // T76 棚卸完了の記録がある種類だけ、最後に lastDone（{ date, who, thisMonth }）
+  if (marks !== null && marks.done !== null) {
+    entry.lastDone = {
+      date: stockDateLabel_(marks.done.at, nowMs), who: marks.done.who,
+      thisMonth: marks.done.at.slice(0, 7) === stockLib_().formatJst(nowMs).slice(0, 7)
+    };
+  }
+  return entry;
 }
 
 /** 品目の表の品目のうち、正規化した値が key のもの。なければ null。 */
@@ -746,6 +784,8 @@ function stockRecord_(kinds, req, name, userId, nowMs, deps, lib) {
   if (kind === null) return { result: 'invalid', message: STOCK_MSG_INVALID_KIND_ };
   var groups = stockReadKindItems_(kind, deps);
   if (groups === null) return stockKindNotReady_(kind);
+  // T76 棚卸完了：品目は決まった印（全品目）・数 0。在庫の数は変わらない
+  if (req.move === 'done') return stockRecordDone_(kind, name, userId, nowMs, deps, lib);
   var key = lib.normalizeText(req.item);
   var entry = stockFindItem_(groups, key);
   if (entry === null) return { result: 'invalid', message: STOCK_MSG_INVALID_ITEM_ };
@@ -769,6 +809,25 @@ function stockRecord_(kinds, req, name, userId, nowMs, deps, lib) {
     order: req.move === 'out' && computed.order,
     threshold: entry.threshold
   };
+}
+
+/**
+ * T76 棚卸完了の記録（stockRecord の move が done）。その種類の記録のシートに `全品目 棚卸完了 0` の1行を書く（二重の決まりは今と同じ）。
+ * → { result: 'ok', message: `記録しました：<種類> 棚卸完了`, kind, unit, item: '全品目', move: 'done', stock: null }
+ */
+function stockRecordDone_(kind, name, userId, nowMs, deps, lib) {
+  var item = STOCK_DONE_ITEM_;
+  var key = lib.normalizeText(item);
+  var row = [lib.formatJst(nowMs), name, item, STOCK_MARK_MOVE_WORDS_.done, 0, userId];
+  var label = kind.kind + ' ' + STOCK_MARK_MOVE_WORDS_.done;
+  var r = deps.appendRecordRow(kind.recordSheet, row, function (values) {
+    return stockDuplicateCheck_(values, key, 'done', 0, userId, nowMs, lib);
+  });
+  var status = r && typeof r === 'object' ? r.status : null;
+  if (status === 'not_ready') return stockKindNotReady_(kind);
+  if (status === 'duplicated') return { result: 'duplicated', message: STOCK_MSG_DUPLICATED_PREFIX_ + label };
+  if (status !== 'ok' || !Array.isArray(r.values)) throw new Error(STOCK_LOG_RESULT_);
+  return { result: 'ok', message: STOCK_MSG_RECORDED_PREFIX_ + label, kind: kind.kind, unit: kind.unit, item: item, move: 'done', stock: null };
 }
 
 /** stockMine：使える種類すべての記録のシートから、自分の取り消せる記録（新しい順・最大50件）。 */
@@ -827,6 +886,45 @@ function stockLastIns_(arranged, lib) {
     if (typeof last[s.key] !== 'string' || s.at >= last[s.key]) last[s.key] = s.at;
   }
   return last;
+}
+
+/** T76 'yyyy-MM-dd HH:mm:ss' → nowMs と同じ年なら `M/D`、違う年なら `yyyy/M/D`。 */
+function stockDateLabel_(at, nowMs) {
+  var s = String(at);
+  var year = s.slice(0, 4);
+  return (year === stockLib_().formatJst(nowMs).slice(0, 4) ? '' : year + '/') + Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10));
+}
+
+/**
+ * T76 並べた記録のシートの値（純粋）→ { ordered, done }。取り消した行・形の違う行は見ない。日時の順（同じ日時はシートの下の行が後）に読む。
+ * - ordered：品目のキーごとの、最後の発注の記録日時（Object.create(null) の表）。その発注のあとに入庫の記録があれば入れない。
+ * - done：最後の棚卸完了の記録 { at, who }（who は「記録した人」の列。ユーザーIDの形なら ''）。なければ null。
+ */
+function stockMarks_(arranged, lib) {
+  var ordered = Object.create(null);
+  var done = null;
+  if (!Array.isArray(arranged)) return { ordered: ordered, done: done };
+  var rows = [];
+  for (var r = 1; r < arranged.length; r++) {
+    var s = stockRowShape_(arranged[r], lib);
+    if (s === null || s.cancelled) continue;
+    if (s.move !== 'in' && !stockIsMarkMove_(s.move)) continue;
+    rows.push({ s: s, index: r });
+  }
+  rows.sort(function (a, b) {
+    if (a.s.at !== b.s.at) return a.s.at < b.s.at ? -1 : 1;
+    return a.index - b.index;
+  });
+  for (var n = 0; n < rows.length; n++) {
+    var x = rows[n].s;
+    if (x.move === 'order') ordered[x.key] = x.at;
+    else if (x.move === 'in') delete ordered[x.key];
+    else {
+      var who = stockCell_(arranged[rows[n].index][1]);
+      done = { at: x.at, who: STOCK_WHO_USER_ID_PATTERN_.test(who) ? '' : who };
+    }
+  }
+  return { ordered: ordered, done: done };
 }
 
 /**
@@ -937,7 +1035,8 @@ function stockBatch_(kinds, req, name, userId, nowMs, deps, lib) {
   var groups = stockReadKindItems_(kind, deps);
   if (groups === null) return stockKindNotReady_(kind);
   var at = lib.formatJst(nowMs);
-  var word = STOCK_MOVE_WORDS_[req.move];
+  // T76 発注（order）もまとめて書く（在庫の数は変わらない）
+  var word = stockMoveWord_(req.move);
   var list = [];
   for (var i = 0; i < req.entries.length; i++) {
     var key = lib.normalizeText(req.entries[i].item);

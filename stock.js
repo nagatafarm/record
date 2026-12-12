@@ -246,7 +246,29 @@ var STOCK_APP_TEXT = {
   orderFormAddHitLabelTail: 'を注文書に足す',
   orderFormAddedRow: '足した品目',
   orderFormAddedSep: '・',
-  orderFormPrintFailed: 'この画面からは印刷できません。パソコンのなえログから開いてください'
+  orderFormPrintFailed: 'この画面からは印刷できません。パソコンのなえログから開いてください',
+  // T76 発注した・棚卸を完了にする
+  moveOrder: '発注',
+  moveDone: '棚卸完了',
+  orderedHead: '発注済み（',
+  orderedTail: '）',
+  orderedCountHead: '発注済み：',
+  orderFormOrderedOpenHead: '発注済み ',
+  orderFormOrdered: '発注した',
+  orderFormOrderedNote: '注文書を送ったら「発注した」を押してください。チェックした品目に「発注済み」の札が付きます（入庫を記録すると消えます）',
+  orderFormOrderedNone: 'チェックした品目がありません',
+  orderedConfirmNote: '在庫の数は変わりません。入庫を記録すると「発注済み」の札は消えます',
+  orderedSend: '発注を記録する',
+  orderedTooMany: '発注の記録の数は 1〜999 です。999 を超える品目の数を直してください',
+  orderedBackToForm: '注文書に戻る',
+  doneLastHead: '前回の棚卸：',
+  doneNotYet: '今月の棚卸：まだ',
+  doneHeading: '棚卸の完了',
+  doneButton: '今月の棚卸を完了にする',
+  doneConfirmNote: '在庫の数は変わりません。「棚卸完了」の記録だけを残します',
+  doneNote: 'この種類の品目を全部数え終えたら押してください。在庫の数は変わりません',
+  donePending: '入力中の数はまだ記録されていません。先に「確認へ」で記録してください',
+  doneSend: '棚卸完了を記録する'
 };
 
 /** まとめての記録で一度に送れる品目の上限。 */
@@ -347,6 +369,13 @@ function stockMoveLabel(move) {
   if (move === 'out') return STOCK_APP_TEXT.moveOut;
   if (move === 'count') return STOCK_APP_TEXT.moveCount;
   return '';
+}
+
+/** T76 履歴で使う動きの語（stockMoveLabel に、在庫の数に入れない 発注・棚卸完了 を足したもの）。 */
+function stockMoveName(move) {
+  if (move === 'order') return STOCK_APP_TEXT.moveOrder;
+  if (move === 'done') return STOCK_APP_TEXT.moveDone;
+  return stockMoveLabel(move);
 }
 
 /** 記録後の残りの見込み（stock が null なら 0 として計算する）。 */
@@ -729,6 +758,15 @@ var STOCK_ORDER_SCREEN_CSS = [
   '.of-add-hit:active{background:#e5e5ea}',
   '.of-add-plus{flex:0 0 28px;width:28px;height:28px;border-radius:50%;background:#2f6b3a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1}',
   '.of-add-none{margin:0;padding:10px 16px 12px;border-top:0.5px solid rgba(60,60,67,0.29);font-size:15px;color:#6d6d72}',
+  // T76 発注した（白地に緑の枠の幅いっぱいのボタン。印刷・コピーの下に離して置く）と、その確かめ・結果の画面
+  '.of-ordered-sub{color:#1a4f8b !important;font-weight:600}',
+  '.of-tb-row2{margin-top:10px}',
+  '.of-ordered{background:#fff;color:#2f6b3a;border:1.5px solid #2f6b3a !important}',
+  '.of-confirm-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:6px 16px;font-size:17px}',
+  '.of-confirm-row+.of-confirm-row{border-top:0.5px solid rgba(60,60,67,0.29)}',
+  '.of-confirm-head{font-weight:600}',
+  '.of-confirm-qty{flex:0 0 auto;font-variant-numeric:tabular-nums;color:#000}',
+  '.of-result{margin:24px 16px 0;padding:14px 16px;background:#fff;border-radius:10px;font-size:17px;line-height:1.5;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif}',
   '#app>.stock-order-sheet{width:210mm;min-height:297mm;margin:0 auto;padding:15mm;border:none;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,0.18);font-size:11pt}',
   '#app>.stock-order-sheet .of-title{font-size:22pt}',
   '#app>.stock-order-sheet .of-to{font-size:14pt}',
@@ -777,7 +815,11 @@ function stockOrderRows(kind) {
     g.items.forEach(function (e) {
       if (!stockIsObject_(e) || e.order !== true || typeof e.item !== 'string') return;
       var q = stockQtyOf(e);
-      out.push({ item: e.item, text: q !== null ? String(q.qty) : '', by: q !== null ? q.by : '', code: stockOrderCode(e.code) });
+      var row = { item: e.item, text: q !== null ? String(q.qty) : '', by: q !== null ? q.by : '', code: stockOrderCode(e.code) };
+      // T76 発注済みの品目だけ ordered（発注した日。stockOrderedLabel）
+      var od = stockOrderedLabel(e);
+      if (od !== '') row.ordered = od;
+      out.push(row);
     });
   });
   return out;
@@ -834,6 +876,72 @@ function stockOrderAddHits(kind, text, have, limit) {
  */
 function stockOrderAddRow(hit) {
   return { item: hit.item, text: '1', by: 'added', code: stockOrderCode(hit.code), stock: typeof hit.stock === 'number' ? hit.stock : null };
+}
+
+// ---- T76 発注した・棚卸を完了にする ----
+
+/** T76 履歴に出る動き（並べ替えはこの順）。在庫の数に入れない 発注・棚卸完了 も。 */
+var STOCK_HISTORY_MOVES = ['in', 'out', 'count', 'order', 'done'];
+
+/** T76 棚卸完了の記録の品目の欄（決まった印。GAS の STOCK_DONE_ITEM_ と同じ）。 */
+var STOCK_DONE_ITEM = '全品目';
+
+/**
+ * T76 発注済みの日（stockList の品目の ordered）。`M/D` か `yyyy/M/D` の形の字のときだけその字、ほかは ''。
+ * 発注の記録のあとに入庫の記録がない品目にだけ、GAS（stock-core）が付ける。
+ */
+function stockOrderedLabel(entry) {
+  return stockIsObject_(entry) && typeof entry.ordered === 'string' && /^(\d{4}\/)?\d{1,2}\/\d{1,2}$/.test(entry.ordered) ? entry.ordered : '';
+}
+
+/** T76 発注済みの札の字（`発注済み（12/12）`）。発注済みでなければ ''。 */
+function stockOrderedText(entry) {
+  var d = stockOrderedLabel(entry);
+  return d === '' ? '' : STOCK_APP_TEXT.orderedHead + d + STOCK_APP_TEXT.orderedTail;
+}
+
+/** T76 要発注の札を出すか（要発注で、発注済みでない）。 */
+function stockNeedsOrder(entry) {
+  return stockIsObject_(entry) && entry.order === true && stockOrderedLabel(entry) === '';
+}
+
+/**
+ * T76 種類（stockList の kinds の1つ）の棚卸の行。[{ text, todo }]。
+ * - 前回の棚卸完了の記録（lastDone）があれば `前回の棚卸：12/12 名前`（名前がなければ日だけ）。
+ * - 今月の記録がなければ `今月の棚卸：まだ`（todo が真）。
+ * 形の違う lastDone は、ないものとして読む。入力を変えない。例外を投げない。
+ */
+function stockDoneLines(kind) {
+  var T = STOCK_APP_TEXT;
+  var out = [];
+  try {
+    var d = stockIsObject_(kind) ? kind.lastDone : null;
+    var ok = stockIsObject_(d) && typeof d.date === 'string' && /^(\d{4}\/)?\d{1,2}\/\d{1,2}$/.test(d.date) && typeof d.who === 'string' &&
+      typeof d.thisMonth === 'boolean';
+    if (ok) out.push({ text: T.doneLastHead + d.date + (d.who !== '' ? ' ' + d.who : ''), todo: false });
+    if (!ok || d.thisMonth !== true) out.push({ text: T.doneNotYet, todo: true });
+    return out;
+  } catch (err) {
+    return [{ text: T.doneNotYet, todo: true }];
+  }
+}
+
+/** T76 棚卸完了の記録の応答（STOCK_RECORD_OK の move が done の形）なら true。 */
+function stockIsDoneOk(data) {
+  return stockIsObject_(data) && data.result === 'ok' && data.move === 'done' && typeof data.message === 'string' &&
+    typeof data.kind === 'string' && typeof data.item === 'string';
+}
+
+/** T76 発注のまとめての記録の応答（STOCK_BATCH_OK の move が order の形）なら true。 */
+function stockIsOrderedOk(data) {
+  return stockIsObject_(data) && data.result === 'ok' && data.move === 'order' && typeof data.message === 'string' &&
+    typeof data.kind === 'string' && Array.isArray(data.results) && data.results.length >= 1 &&
+    data.results.every(function (r) { return stockIsObject_(r) && typeof r.item === 'string' && typeof r.count === 'number'; });
+}
+
+/** T76 棚卸完了の記録の要求（品目は決まった印 `全品目`・数 0）。 */
+function stockDoneBody(idToken, kind) {
+  return stockRecordBody(idToken, kind, STOCK_DONE_ITEM, 'done', 0);
 }
 
 /**
@@ -1030,7 +1138,7 @@ function stockIsHistory(data) {
     if (!kindsOk) return false;
     return data.records.every(function (r) {
       return stockIsObject_(r) && typeof r.kind === 'string' && typeof r.at === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r.at) &&
-        typeof r.time === 'string' && typeof r.item === 'string' && r.item.length >= 1 && STOCK_MOVES.indexOf(r.move) >= 0 &&
+        typeof r.time === 'string' && typeof r.item === 'string' && r.item.length >= 1 && STOCK_HISTORY_MOVES.indexOf(r.move) >= 0 &&
         typeof r.count === 'number' && Number.isInteger(r.count) && r.count >= 0 && r.count <= 99999 &&
         typeof r.who === 'string' && typeof r.cancelled === 'boolean';
     });
@@ -1052,7 +1160,8 @@ function stockHistorySort(records, key, dir) {
     var sign = dir === 'asc' ? 1 : -1;
     var cmp = function (a, b) {
       if (key === 'at') return a.at < b.at ? -1 : a.at > b.at ? 1 : 0;
-      if (key === 'move') return STOCK_MOVES.indexOf(a.move) - STOCK_MOVES.indexOf(b.move);
+      // T76 発注・棚卸完了は 入庫・出庫・棚卸 のあと（STOCK_HISTORY_MOVES の順）
+      if (key === 'move') return STOCK_HISTORY_MOVES.indexOf(a.move) - STOCK_HISTORY_MOVES.indexOf(b.move);
       return String(a[key]).localeCompare(String(b[key]), 'ja');
     };
     list.sort(function (x, y) {
@@ -1229,7 +1338,10 @@ function stockAppStart(root, config, idToken, mode) {
    * 在庫の行（左に品目名と印、右に残り）。warn なら赤い太字（既存の status error）。印の決まりは stockItemParts と同じ。
    * T73 list（在庫を見るの区分の中）なら、行の間を細い線で区切り、残りを角丸のうすい灰の小さな札にする（stock-row・stock-tag）。
    */
-  function itemRow(entry, unit, warn, list) {
+  function itemRow(entry0, unit, warn, list) {
+    // T76 発注済みの品目は、要発注の印・「発注 n」の代わりに「発注済み（12/12）」の札
+    var orderedText = stockOrderedText(entry0);
+    var entry = orderedText !== '' ? Object.assign({}, entry0, { order: false }) : entry0;
     var parts = stockItemParts(entry, unit);
     var row = el('div', (warn ? 'status error' : 'name') + (list ? ' stock-row' : ''));
     row.style.display = 'flex';
@@ -1248,6 +1360,21 @@ function stockAppStart(root, config, idToken, mode) {
       m.style.fontSize = '16px';
       m.style.fontWeight = 'bold';
       left.appendChild(m);
+    }
+    if (orderedText !== '') {
+      var od = el('div');
+      var badge = el('span', 'stock-ordered', orderedText);
+      badge.style.display = 'inline-block';
+      badge.style.marginTop = '2px';
+      badge.style.padding = '1px 8px';
+      badge.style.borderRadius = '10px';
+      badge.style.background = '#e3eefb';
+      badge.style.color = '#1a4f8b';
+      badge.style.fontSize = '14px';
+      badge.style.fontWeight = 'bold';
+      badge.style.lineHeight = '1.5';
+      od.appendChild(badge);
+      left.appendChild(od);
     }
     if (typeof entry.lastIn === 'string' && /^(\d{4}\/)?\d{1,2}\/\d{1,2} \d{1,2}:\d{2}$/.test(entry.lastIn)) {
       var last = el('div', 'last-in', T.lastInHead + entry.lastIn);
@@ -1921,6 +2048,12 @@ function stockAppStart(root, config, idToken, mode) {
           root.appendChild(scanRow);
         }
         root.appendChild(el('p', 'note', batchNote(batch.move)));
+        // T76 棚卸のときは、その種類の「今月の棚卸を完了にする」（品目の下・下のボタンの上。品目の枠はこの前に入る）
+        if (batch.move === 'count') {
+          var dc = doneCard(currentKind());
+          root.appendChild(dc);
+          bv.anchor = dc;
+        }
         renderBatchBody();
       }
     }
@@ -2126,6 +2259,72 @@ function stockAppStart(root, config, idToken, mode) {
     line.appendChild(errorArea);
     updateBatchRowError(errorArea, e.item);
     return line;
+  }
+
+  /** T76 棚卸の画面の、種類の「今月の棚卸を完了にする」のかたまり（前回の棚卸の行・一言・ボタン）。 */
+  function doneCard(kind) {
+    var card = el('div', 'card stock-done-card');
+    card.appendChild(el('h2', 'heading', T.doneHeading));
+    var lines = doneLinesEl(kind);
+    lines.style.padding = '0 0 8px';
+    card.appendChild(lines);
+    card.appendChild(el('p', 'note', T.doneNote));
+    var b = button(T.doneButton, 'again stock-done-open', function () { renderDoneConfirm(kind.kind); });
+    b.style.display = 'block';
+    b.style.width = '100%';
+    b.style.minHeight = '52px';
+    b.style.fontSize = '18px';
+    b.style.fontWeight = 'bold';
+    card.appendChild(b);
+    return card;
+  }
+
+  /** T76 棚卸完了の確かめの画面（まとめての確認と同じ形）。入力中の数があれば、まだ記録されていない一言。 */
+  function renderDoneConfirm(kindName) {
+    clear(T.titleRecord);
+    var card = el('div', 'card');
+    card.appendChild(el('h2', 'heading', T.confirm));
+    card.appendChild(el('p', 'result', [kindName, T.moveDone].join('\n')));
+    root.appendChild(card);
+    root.appendChild(el('p', 'note', T.doneConfirmNote));
+    if (pendingLines().length >= 1) root.appendChild(el('p', 'status error', T.donePending));
+    var bar = el('div', 'actions');
+    var row = el('div', 'action-row');
+    var send = button(T.doneSend, 'send stock-done-send', function () {
+      if (state.sending) return;
+      state.sending = true;
+      send.disabled = true;
+      back.disabled = true;
+      bar.appendChild(el('p', 'status', T.sending));
+      post(stockDoneBody(idToken, kindName)).then(function (r) {
+        state.sending = false;
+        renderDoneResult(r);
+      }).catch(function () {
+        state.sending = false;
+        renderDoneResult({ ok: false });
+      });
+    });
+    var back = button(T.back, 'reset', function () {
+      if (state.sending) return;
+      renderBatch();
+    });
+    row.appendChild(send);
+    row.appendChild(back);
+    bar.appendChild(row);
+    root.appendChild(bar);
+  }
+
+  /** T76 棚卸完了の結果の画面。 */
+  function renderDoneResult(r) {
+    clear(T.titleRecord);
+    var ok = r.ok && stockIsDoneOk(r.data);
+    if (ok) root.appendChild(el('p', 'result', r.data.message));
+    else if (r.ok && stockIsObject_(r.data) && r.data.result !== 'ok' && typeof r.data.message === 'string') root.appendChild(el('p', 'result', r.data.message));
+    else root.appendChild(el('p', 'status error', T.sendUnknown));
+    var row1 = el('div', 'action-row result-actions');
+    if (ok) row1.appendChild(button(T.again, 'again', function () { loadList(T.titleRecord, useListBatch); }));
+    else row1.appendChild(button(T.batchBackToInput, 'again', renderBatch));
+    resultRows(row1);
   }
 
   function renderBatchConfirm() {
@@ -3282,13 +3481,19 @@ function stockAppStart(root, config, idToken, mode) {
     clear(T.titleList);
     root.appendChild(el('p', 'note', data.asOf + T.asOfTail));
     var orders = 0;
+    var ordered = 0;
     data.kinds.forEach(function (k) {
       k.groups.forEach(function (g) {
-        g.items.forEach(function (e) { if (e.order) orders++; });
+        // T76 発注済みの品目は要発注の数に入れず、発注済みの数に（要発注でなくても発注済みなら数える）
+        g.items.forEach(function (e) {
+          if (stockOrderedLabel(e) !== '') ordered++;
+          else if (e.order) orders++;
+        });
       });
     });
     if (orders >= 1) root.appendChild(el('p', 'status error', T.orderCountHead + orders + T.orderCountTail));
     else root.appendChild(el('p', 'note', T.orderCountHead + T.orderCountNone));
+    if (ordered >= 1) root.appendChild(el('p', 'note stock-ordered-count', T.orderedCountHead + ordered + T.orderCountTail));
     // T75 要発注の行の下の説明の一言（T61 目安・T66 発注・T69 上限のない品目の発注）は出さない（品目の行の「目安 n」「発注 n」はそのまま）
     lv = { data: data, text: '', order: false, kinds: Object.create(null), groups: Object.create(null), band: null, kindSelect: null, showSelect: null,
       body: [], anchor: null, fkey: '', fkinds: Object.create(null), fgroups: Object.create(null) };
@@ -3428,12 +3633,33 @@ function stockAppStart(root, config, idToken, mode) {
   }
 
   function orderCount(items) {
-    return items.filter(function (e) { return e.order === true; }).length;
+    // T76 発注済みの品目は数えない
+    return items.filter(function (e) { return stockNeedsOrder(e); }).length;
   }
 
   /** 要発注あり（n品目）の行（n が0なら null）。 */
   function orderSomeEl(n) {
     return n >= 1 ? el('p', 'status error', T.orderSomeHead + n + T.orderSomeTail) : null;
+  }
+
+  /**
+   * T76 種類の棚卸の行のかたまり（stockDoneLines。前回の棚卸：12/12 名前 ／ 今月の棚卸：まだ）。
+   * 在庫を確認の種類の上と、出庫・入庫・棚卸する（棚卸）の完了ボタンの上で使う。「まだ」はだいだい色の太字。
+   */
+  function doneLinesEl(kind) {
+    var box = el('div', 'stock-done-lines');
+    box.style.padding = '8px 16px';
+    box.style.borderBottom = '1px solid #d9ded6';
+    stockDoneLines(kind).forEach(function (x) {
+      var p = el('p', x.todo ? 'stock-done-todo' : 'stock-done-last', x.text);
+      p.style.margin = '0';
+      p.style.fontSize = '15px';
+      p.style.lineHeight = '1.5';
+      p.style.color = x.todo ? '#b35c00' : '#4a524a';
+      if (x.todo) p.style.fontWeight = 'bold';
+      box.appendChild(p);
+    });
+    return box;
   }
 
   /**
@@ -3454,6 +3680,8 @@ function stockAppStart(root, config, idToken, mode) {
     }
     var box = el('div', 'stock-list');
     if (lv.pick === null) box.appendChild(el('h2', 'stock-list-kind', k.kind));
+    // T76 種類の上に、前回の棚卸（棚卸完了の記録）と、今月まだなら「今月の棚卸：まだ」（絞る前のデータで）
+    box.appendChild(doneLinesEl(lv.data.kinds.filter(function (x) { return x.kind === k.kind; })[0] || k));
     // T67 要発注の品目がある種類は「注文書を作る」の行
     var ob = orderFormButtonRow(k.kind);
     if (ob !== null) {
@@ -3499,7 +3727,8 @@ function stockAppStart(root, config, idToken, mode) {
         return;
       }
       g.items.forEach(function (e) {
-        var warn = e.order || (e.stock !== null && e.stock < 0);
+        // T76 発注済みの品目は、数がマイナスのときだけ赤
+        var warn = stockNeedsOrder(e) || (e.stock !== null && e.stock < 0);
         box.appendChild(itemRow(e, k.unit, warn, true));
       });
     };
@@ -3549,8 +3778,10 @@ function stockAppStart(root, config, idToken, mode) {
     var kind = null;
     lv.data.kinds.forEach(function (x) { if (x.kind === kindName && kind === null) kind = x; });
     if (kind === null || !kind.ready) return null;
-    var n = stockOrderRows(kind).length;
-    if (n === 0) return null;
+    var rows = stockOrderRows(kind);
+    if (rows.length === 0) return null;
+    // T76 右の数は発注済みでない要発注の品目の数。全部発注済みなら「発注済み n品目」
+    var n = rows.filter(function (r) { return r.ordered === undefined; }).length;
     var b = button('', 'stock-order-open', function () { openOrderForm(kind); });
     b.style.display = 'flex';
     b.style.alignItems = 'center';
@@ -3576,7 +3807,7 @@ function stockAppStart(root, config, idToken, mode) {
     right.style.gap = '10px';
     right.style.flex = '0 0 auto';
     right.style.whiteSpace = 'nowrap';
-    var count = el('span', '', T.orderFormOpenCountHead + n + T.orderCountTail);
+    var count = el('span', '', n >= 1 ? T.orderFormOpenCountHead + n + T.orderCountTail : T.orderFormOrderedOpenHead + rows.length + T.orderCountTail);
     count.style.fontSize = '15px';
     count.style.color = '#8a8a8e';
     right.appendChild(count);
@@ -3610,8 +3841,9 @@ function stockAppStart(root, config, idToken, mode) {
     // T75 src は種類のデータ（品目を足すで探す）。足した品目は ov.rows に足す（戻ると捨てる。数の手直しと同じく覚えない）
     ov = { kind: kind.kind, unit: kind.unit, back: lv, picked: [], sheet: null, count: null, bar: null, msg: null, pre: null, style: null, foot: null,
       src: kind, group: null, codeNote: null, addHead: null, addText: '' };
+    // T76 発注済みの品目は、始めからチェックを外す（二重に頼まないため）
     ov.rows = stockOrderRows(kind).map(function (r) {
-      return { item: r.item, text: r.text, start: r.text, by: r.by, code: r.code, checked: stockOrderQty(r.text) !== null };
+      return { item: r.item, text: r.text, start: r.text, by: r.by, code: r.code, ordered: r.ordered || '', checked: stockOrderQty(r.text) !== null && r.ordered === undefined };
     });
     try {
       var s = el('style');
@@ -3680,7 +3912,12 @@ function stockAppStart(root, config, idToken, mode) {
     row.appendChild(button(T.orderFormCopy, 'of-btn of-secondary', copyOrderForm));
     row.appendChild(button(T.orderFormPrint, 'of-btn of-primary', printOrderForm));
     tb.appendChild(row);
+    // T76 発注した（チェックした品目に「発注」の記録を残す。押すと確かめの画面へ）
+    var row2 = el('div', 'of-tb-row of-tb-row2');
+    row2.appendChild(button(T.orderFormOrdered, 'of-btn of-ordered stock-order-ordered', renderOrderedConfirm));
+    tb.appendChild(row2);
     root.appendChild(tb);
+    root.insertBefore(el('p', 'of-sec-foot of-ordered-note', T.orderFormOrderedNote), ov.foot.nextSibling);
     updateOrderSheet();
     if (!orderFitBound) {
       orderFitBound = true;
@@ -3724,6 +3961,8 @@ function stockAppStart(root, config, idToken, mode) {
     }
     // T75 足した品目は、品目名の下に小さく「足した品目・残 9本」（数を変えても消さない）
     if (r.by === 'added') text.appendChild(el('span', 'of-sub of-added', orderAddedSub(r)));
+    // T76 発注済みの品目は、品目名の下に小さく「発注済み（12/12）」
+    if (typeof r.ordered === 'string' && r.ordered !== '') text.appendChild(el('span', 'of-sub of-ordered-sub', T.orderedHead + r.ordered + T.orderedTail));
     check.appendChild(text);
     // 数量の欄（キーボードを出す要素。数の入力欄と同じ数字のキーボード。数は stepper で変えるのが主で、欄を押すと直接入れられる）
     var qty = el('div', 'of-qty');
@@ -4006,6 +4245,116 @@ function stockAppStart(root, config, idToken, mode) {
     fallback();
   }
 
+  /** T76 注文書の画面の形のナビゲーションバー（‹ label・見出し）。押すと onBack。 */
+  function orderNavEl(label, title, onBack) {
+    var nav = el('div', 'of-nav');
+    var bar = el('div', 'of-nav-bar');
+    var back = button('', 'of-back', onBack);
+    var chev = el('span', 'of-chev');
+    chev.setAttribute('aria-hidden', 'true');
+    back.appendChild(chev);
+    back.appendChild(el('span', '', label));
+    bar.appendChild(back);
+    bar.appendChild(el('h1', 'of-nav-title', title));
+    bar.appendChild(el('span'));
+    nav.appendChild(bar);
+    nav.appendChild(el('p', 'of-crumb', ov.kind));
+    return { nav: nav, back: back };
+  }
+
+  /** T76 注文書の画面に戻る（品目・数・チェックは ov.rows のまま）。 */
+  function backToOrderScreen() {
+    ov.sheet = null;
+    renderOrderScreen();
+  }
+
+  /** T76 注文書の画面を閉じて、在庫を確認を読み直す（発注済みの札を出すため）。 */
+  function leaveOrderToList() {
+    if (ov !== null && ov.style !== null && ov.style.parentNode) ov.style.parentNode.removeChild(ov.style);
+    ov = null;
+    openList();
+  }
+
+  /**
+   * T76「発注した」の確かめの画面（注文書の画面の形）。チェックした品目と数を出し、「発注を記録する」で発注の記録（stockBatch の move が order）を送る。
+   * チェックした品目がない・数が 1〜999 でない品目があるときは、注文書の画面の下に文を出して進まない。
+   */
+  function renderOrderedConfirm() {
+    if (ov.picked.length === 0) {
+      setOrderMessage(T.orderFormOrderedNone, true);
+      return;
+    }
+    if (ov.picked.some(function (p) { return p.qty > 999; })) {
+      setOrderMessage(T.orderedTooMany, true);
+      return;
+    }
+    var entries = ov.picked.map(function (p) { return { item: p.item, count: p.qty }; });
+    clear(T.titleOrderForm, true);
+    var n = orderNavEl(T.orderedBackToForm, T.orderFormOrdered, function () { if (!state.sending) backToOrderScreen(); });
+    root.appendChild(n.nav);
+    root.appendChild(el('p', 'of-sec-head', T.confirm));
+    var group = el('div', 'of-group of-confirm');
+    var head = el('div', 'of-confirm-row of-confirm-head');
+    head.appendChild(el('span', 'of-name', ov.kind));
+    head.appendChild(el('span', 'of-confirm-qty', T.moveOrder + ' ' + entries.length + T.orderCountTail));
+    group.appendChild(head);
+    entries.forEach(function (x) {
+      var r = el('div', 'of-confirm-row');
+      r.appendChild(el('span', 'of-name', x.item));
+      r.appendChild(el('span', 'of-confirm-qty', x.count + ov.unit));
+      group.appendChild(r);
+    });
+    root.appendChild(group);
+    root.appendChild(el('p', 'of-sec-foot', T.orderedConfirmNote));
+    root.appendChild(el('div', 'of-spacer'));
+    var tb = el('div', 'of-toolbar');
+    var msg = el('p', 'of-msg note');
+    msg.style.display = 'none';
+    tb.appendChild(msg);
+    var row = el('div', 'of-tb-row');
+    var back = button(T.back, 'of-btn of-secondary', function () { if (!state.sending) backToOrderScreen(); });
+    var send = button(T.orderedSend, 'of-btn of-primary stock-order-ordered-send', function () {
+      if (state.sending) return;
+      state.sending = true;
+      send.disabled = true;
+      back.disabled = true;
+      msg.textContent = T.sending;
+      msg.style.display = '';
+      var cur = ov;
+      post(stockBatchBody(idToken, ov.kind, 'order', entries)).then(function (r) {
+        state.sending = false;
+        if (ov === cur) renderOrderedResult(r);
+      }).catch(function () {
+        state.sending = false;
+        if (ov === cur) renderOrderedResult({ ok: false });
+      });
+    });
+    row.appendChild(back);
+    row.appendChild(send);
+    tb.appendChild(row);
+    root.appendChild(tb);
+  }
+
+  /** T76「発注した」の結果（注文書の画面の形）。記録できたら在庫を確認へ（読み直す）。できなければ文と、注文書に戻る。 */
+  function renderOrderedResult(r) {
+    var ok = r.ok && stockIsOrderedOk(r.data);
+    clear(T.titleOrderForm, true);
+    var listLabel = stockInFrame() ? T.orderFormBackInFrame : T.titleList;
+    var n = orderNavEl(ok ? listLabel : T.orderedBackToForm, T.orderFormOrdered, ok ? leaveOrderToList : backToOrderScreen);
+    root.appendChild(n.nav);
+    var text = ok ? r.data.message : r.ok && stockIsObject_(r.data) && r.data.result !== 'ok' && typeof r.data.message === 'string' ? r.data.message : T.sendUnknown;
+    var p = el('p', ok ? 'of-result' : 'of-result status error', text);
+    root.appendChild(p);
+    if (ok) root.appendChild(el('p', 'of-sec-foot', T.orderedConfirmNote));
+    root.appendChild(el('div', 'of-spacer'));
+    var tb = el('div', 'of-toolbar');
+    var row = el('div', 'of-tb-row');
+    if (!ok) row.appendChild(button(T.orderedBackToForm, 'of-btn of-secondary', backToOrderScreen));
+    row.appendChild(button(listLabel, 'of-btn of-primary', leaveOrderToList));
+    tb.appendChild(row);
+    root.appendChild(tb);
+  }
+
   /** 在庫を見るに戻る（開け閉め・探す文字・要発注だけを、開く前の形に戻し、その種類の「注文書を作る」を画面に入れる）。 */
   function backFromOrderForm() {
     var prev = ov.back;
@@ -4235,9 +4584,10 @@ function stockAppStart(root, config, idToken, mode) {
       name.style.textDecoration = 'line-through';
       item.appendChild(el('span', '', T.historyCancelledMark));
     }
-    var move = el(hv.wide ? 'div' : 'span', '', stockMoveLabel(r.move));
+    var move = el(hv.wide ? 'div' : 'span', '', stockMoveName(r.move));
     move.style.fontWeight = 'bold';
-    var count = el(hv.wide ? 'div' : 'span', '', r.count + (typeof u === 'string' ? u : ''));
+    // T76 棚卸完了は数を出さない
+    var count = el(hv.wide ? 'div' : 'span', '', r.move === 'done' ? '' : r.count + (typeof u === 'string' ? u : ''));
     if (r.cancelled) count.style.textDecoration = 'line-through';
     var who = el(hv.wide ? 'div' : 'span', '', r.who === '' ? T.historyNoName : r.who);
     who.style.overflowWrap = 'anywhere';
@@ -4491,6 +4841,8 @@ function stockAppStart(root, config, idToken, mode) {
     var last = Object.create(null);
     results.forEach(function (x) {
       if (x.kind !== 'ok') return;
+      // T76 棚卸完了の記録（品目は決まった印・残りなし）は、残りの一覧に出さない
+      if (x.data.stock === null && x.data.item === STOCK_DONE_ITEM) return;
       var key = JSON.stringify([x.data.kind, x.data.item]);
       if (!(key in last)) keys.push(key);
       last[key] = x.data;

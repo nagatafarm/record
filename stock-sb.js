@@ -15,7 +15,7 @@ var STOCK_SB_READS = ['stockList', 'stockMine', 'stockHistory'];
 var STOCK_SB_WRITES = ['stockRecord', 'stockBatch', 'stockCancel'];
 var STOCK_SB_TIMEOUT_MS = 20000;
 var STOCK_SB_URL_PATTERN = /^https:\/\/[a-z0-9]{10,40}\.supabase\.co$/;
-var STOCK_SB_MOVES = { '入庫': 'in', '出庫': 'out', '棚卸': 'count' };
+var STOCK_SB_MOVES = { '入庫': 'in', '出庫': 'out', '棚卸': 'count', '発注': 'order', '棚卸完了': 'done' };
 
 /** sb-config.js の設定（住所と公開用のキー）。形が違えば null。 */
 function stockSbConfig(cfg) {
