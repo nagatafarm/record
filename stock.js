@@ -350,6 +350,37 @@ function stockAppMode(search) {
   }
 }
 
+/**
+ * T78 掲示の QR から開いたとき、最初に選んでおく種類と動きを URL のクエリから読む（{ kind, move }）。
+ * kind＝種類の名前（1〜40字。ほかは ''）、move＝out・in・count（ほかは ''）。どちらも値がちょうど1つのときだけ読む。
+ * go と同じく、go がなく LIFF の state の印がちょうど1つなら、その中の ? の後ろ（# の前まで）を読む。例外を投げない。
+ */
+function stockAppPreset(search) {
+  var none = { kind: '', move: '' };
+  try {
+    if (typeof search !== 'string' || typeof URLSearchParams !== 'function') return none;
+    var p = new URLSearchParams(search);
+    if (p.getAll('go').length === 0) {
+      var states = p.getAll('liff.state');
+      if (states.length !== 1) return none;
+      var q = states[0].indexOf('?');
+      if (q < 0) return none;
+      var rest = states[0].slice(q + 1);
+      var h = rest.indexOf('#');
+      if (h >= 0) rest = rest.slice(0, h);
+      p = new URLSearchParams(rest);
+    }
+    var ks = p.getAll('kind');
+    var ms = p.getAll('move');
+    var kind = ks.length === 1 ? ks[0].trim() : '';
+    if (kind.length > 40) kind = '';
+    var move = ms.length === 1 && STOCK_MOVE_BUTTONS.indexOf(ms[0]) >= 0 ? ms[0] : '';
+    return { kind: kind, move: move };
+  } catch (e) {
+    return none;
+  }
+}
+
 /** 数の入力を読む。NFKC・前後の空白除きで 1〜3 桁の数字。in・out は 1〜999、count は 0〜999。ほかは null。 */
 function stockParseCount(text, move) {
   if (typeof text !== 'string') return null;
@@ -1195,6 +1226,8 @@ function stockAppStart(root, config, idToken, mode) {
   var state = { name: '', kinds: [], kind: null, group: null, item: null, move: '', countText: '', count: null, sending: false, mine: [], picked: [] };
   /** まとめての画面の状態（動き・表に入れた文字（品目名ごと）・その種類・確認へ進んだときの entries）。 */
   var batch = { kind: null, move: '', texts: Object.create(null), entries: [] };
+  /** T78 掲示の QR から開いたときに最初の1回だけ選ぶ種類と動き（使ったら消す）。 */
+  var preset = typeof location !== 'undefined' && location ? stockAppPreset(location.search) : { kind: '', move: '' };
   /** いま出ている「確認へ」のボタン（数の入力のたびに disabled だけを更新する）。 */
   var toConfirmButton = null;
   /** 品目名で探す文字（1つずつ・まとめて）と、JAN コードで選んだ直後に1回だけ出す文。 */
@@ -1960,7 +1993,17 @@ function stockAppStart(root, config, idToken, mode) {
     state.move = '';
     state.countText = '';
     state.count = null;
+    // T78 掲示の QR の種類（あれば）を選び、その種類が選べたときだけ動きも選ぶ。1回だけ
+    var pk = preset.kind !== '' && findKind(preset.kind) !== null ? preset.kind : null;
+    var pm = preset.move;
+    preset = { kind: '', move: '' };
+    if (pk !== null && state.kind !== pk) {
+      state.kind = pk;
+      state.group = null;
+      settleGroup();
+    }
     resetBatch();
+    if (currentKind() !== null && pm !== '' && (pk !== null || state.kinds.length === 1)) batch.move = pm;
     renderBatch();
   }
 
