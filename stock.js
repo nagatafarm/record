@@ -196,6 +196,9 @@ var STOCK_APP_TEXT = {
   // T66 要発注で在庫上限数のある品目の、数の下の小さな字（発注 7）
   // T75 在庫を見るの上の説明の一言（「目安」「発注」「在庫上限数のない品目の発注」の3つ）はなくした
   qtyHead: '発注 ',
+  // T79 在庫を見るの数の下の2行を、文として読める形に（「5本以下で発注」「7本たのむ」。単位は品目の種類の単位）
+  thresholdTail: '以下で発注',
+  qtyTail: 'たのむ',
   // T70 在庫を見るで、選んでいる種類に当てはまる品目がなく、ほかの種類にはあるときの一言（後ろに種類の名前を「・」でつなぐ）
   listOtherKinds: 'ほかの種類にあります：',
   // T67 注文書（種類の枠のボタン・注文書の画面）。T69 画面の上の名前は「注文書」（iOS の形のナビゲーションバーの真ん中）
@@ -1429,7 +1432,7 @@ function stockAppStart(root, config, idToken, mode) {
     // T61 §0.7 数が記録されていて目安が 0〜99999 の整数のときだけ、数の下に小さく「目安 5」（単位なし・灰色の普通の字）
     var th = entry.threshold;
     if (typeof entry.stock === 'number' && typeof th === 'number' && Number.isInteger(th) && th >= 0 && th <= 99999) {
-      var guide = el('div', 'threshold', T.thresholdHead + th);
+      var guide = el('div', 'threshold', th + (typeof unit === 'string' ? unit : '') + T.thresholdTail);
       guide.style.fontSize = '13px';
       guide.style.fontWeight = 'normal';
       guide.style.color = '#4a524a';
@@ -1441,7 +1444,7 @@ function stockAppStart(root, config, idToken, mode) {
     // T69 在庫上限数から数が出ない要発注の品目も、目安を1つ上回る数を同じ形で（stockQtyOf）
     var oq = stockQtyOf(entry);
     if (oq !== null) {
-      var qty = el('div', 'order-qty', T.qtyHead + oq.qty);
+      var qty = el('div', 'order-qty', oq.qty + (typeof unit === 'string' ? unit : '') + T.qtyTail);
       qty.style.fontSize = '13px';
       qty.style.fontWeight = 'normal';
       qty.style.color = '#4a524a';
